@@ -3,7 +3,7 @@ title: 网络与代理
 description: 导入节点与订阅、配置多次中转，理解联网检查、时区和出口变化规则。
 group: 开始使用
 order: 2
-keywords: Clash Mihomo YAML VLESS REALITY ML-KEM SOCKS5 SSH 私钥 住宅 IP DNS DoH 暂停 断网 代理链 订阅
+keywords: Clash Mihomo YAML VLESS REALITY ML-KEM SOCKS5 SSH 私钥 住宅 IP DNS DoH 暂停 断网 代理链 订阅 VPN 加速器
 ---
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/proxy-subscription.jpg" target="_blank" rel="noopener" aria-label="查看原图：添加订阅链接与首次主机下载选项"><img src="../../www/public/docs/screenshots/proxy-subscription.jpg" alt="添加订阅链接与首次主机下载选项" width="2560" height="1764" loading="lazy" decoding="async" /></a>
@@ -12,7 +12,7 @@ keywords: Clash Mihomo YAML VLESS REALITY ML-KEM SOCKS5 SSH 私钥 住宅 IP DNS
 
 ## 从本机代理软件导入
 
-首次安装的代理页，以及本机“设置 → 网络与代理”，会自动查找当前用户配置目录里的 Clash Verge Rev、Clash Neo、Clash Party（原 Mihomo Party）、Clash Nyanpasu、Clash Verge、Clash/ClashX、Mihomo、FlClash、SS/SSR 配置，以及 macOS 上的 ClashX Meta（`~/.config/clash.meta`）与 Surge 配置。找到后会显示软件名称、配置名称和可导入节点数。点击“导入此配置”，再在下方选出口、点击“应用代理”。无需启动原软件，也无需填写它的本地端口。
+首次安装的代理页，以及本机“设置 → 网络与代理”，会自动查找当前用户配置目录里的 Clash Verge Rev、Clash Neo、Clash Party（原 Mihomo Party）、Clash Nyanpasu、Clash Verge、Clash/ClashX、Mihomo、FlClash、SS/SSR 配置，Windows 上的 Clash Mi（`%APPDATA%\clashmi\clashmi`），以及 macOS 上的 ClashX Meta（`~/.config/clash.meta`）与 Surge 配置。找到后会显示软件名称、配置名称和可导入节点数。点击“导入此配置”，再在下方选出口、点击“应用代理”。无需启动原软件，也无需填写它的本地端口。
 
 Clash/ClashX 的自动查找只覆盖传统配置目录（`~/.config/clash`）。macOS 上从 App Store 安装的 Clash（应用标识 `com.hako.network`，在访达中同样显示为 Clash）不在查找范围内：请在它的“配置库”中打开要使用的配置，用“导出…”保存为 YAML，再在 Cage 中通过“添加来源 → 节点配置”选择这个文件。若导出的文件只引用远程 provider、不含具体节点，请改用包含节点的配置，例如服务商提供的订阅。导出方法见 [Clash Mac 使用指南](https://clash.md/zh/guide/macos#%E7%AE%A1%E7%90%86-profile)。
 
@@ -113,6 +113,24 @@ proxies:
     port: 1080
 ```
 
+## 只有 VPN 或加速器客户端时
+
+有些加速器或 VPN 客户端只在系统中建立隧道，例如 macOS 上通过 Network Extension 连接的客户端。它们不提供节点导出，全局模式下也可能不在本机开放 HTTP/SOCKS 端口。Cage 的内置核心经物理网卡连接节点，不会把系统 VPN 隧道当作出口，所以开着这类客户端不会改变 Cage 的出口。
+
+这类客户端里看到的信息不能直接填进 Cage：
+
+| 看到的信息 | 不能作为节点的原因 |
+| --- | --- |
+| 客户端中的线路名称，例如“AI 专区” | 只是客户端内部的名称，不含服务器地址、端口和认证参数 |
+| 网站上显示的出口 IP | 是流量离开服务商网络时的地址，通常不接受代理连接 |
+| 客户端文档中的本机端口，例如 `127.0.0.1:端口` | 只在对应模式开启时监听，流量仍交给原客户端，Cage 无法确认最终出口，这类本机节点会被停用 |
+
+先确认能否拿到下面任意一种材料：
+
+- 服务商用户中心或客户端导出的 Clash/Mihomo 订阅、YAML 或节点分享链接：用“添加来源”的订阅链接或节点配置导入。
+- 服务商提供的远程 HTTP 或 SOCKS5 服务器、端口和认证信息：用“手动节点”填写。
+
+只有系统 VPN 和出口 IP 时，Cage 目前无法复用这条线路。请向服务商索取上述材料，或改用提供标准节点的服务。
 ## 通过中转连接住宅出口
 
 如果住宅节点无法直接连接，在“节点”页切换到“链式代理”。按连接顺序选择中转，将住宅节点设为“最终出口”；需要多次中转时点“添加中转”。节点可以来自不同来源。
@@ -237,7 +255,7 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 | `node.handshake.timeout` | 握手发出后没有应答 | Hysteria2、TUIC 需要 UDP 可达；TLS 或 gRPC 节点见下文“TLS 节点无 client-fingerprint 时握手超时”。 |
 | `node.handshake.closed` | 节点在握手完成前关闭了连接 | 协议、传输方式（ws 或 gRPC 的路径）、密码或 UUID；代理链中则可能是中转到不了这个节点。 |
 | `node.handshake.tls` | 与节点的 TLS 握手失败 | `servername`、`alpn`、`client-fingerprint`。 |
-| `node.forward.closed` | 节点接受了连接，却没有转发数据 | 密码、UUID、加密方式或传输设置是否与服务端一致；订阅是否到期。 |
+| `node.forward.closed` | 节点接受了连接，却没有转发数据 | 密码、UUID、加密方式或传输设置是否与服务端一致；订阅是否到期；节点出口是否提供 IPv4。 |
 
 使用代理链时，提示还会说明是中转节点还是最终出口节点。除最后一项外，这些判断来自内置核心自己的日志。节点接受连接后不转发数据时核心不会记录，最后一项是由“核心没有记录连接失败、请求却都被关闭”推断的；其余情况仍按出口检测的结果提示，不带代码。
 
@@ -269,6 +287,10 @@ client-fingerprint: safari
 ```
 
 若 `safari` 仍不适用，可改试 `firefox`（部分链路下 `chrome` 与 `random` 仍可能触发相同的大 ClientHello 丢包问题）。保存修改后在代理页刷新或重新导入该来源并重新应用节点，再重新运行出口探测与完整网络检查，确认出口 IP 与全部关键检查均通过。请仅按需为受影响节点添加，不要批量改写所有节点，也不要通过关闭证书校验、放宽出口规则或启用直连回退绕过。
+
+### 节点出口只能访问 IPv6 地址
+
+出口检测只接受公网 IPv4 地址。节点出口无法访问 IPv4 目的地址时（例如只提供 IPv6 出口的 SOCKS5 代理），各检测服务会在 TLS 握手阶段以 EOF 中断，出口检查报“TLS 握手失败”；额外的连通性检查也未通过时报“代理节点无法连通”。这种情况下开启 ClientHello 分段或修改 `client-fingerprint` 都不会有帮助。节点测速成功、主机经该代理访问 IPv6 检测站成功，都不能说明出口支持 IPv4。请先向代理服务商确认节点提供公网 IPv4 出口，或更换节点；Cage 不会用 IPv6 出口地址代替这项检查，也不会因此放宽出口规则。
 
 ## 通过 Tailscale 私网使用 SSH
 

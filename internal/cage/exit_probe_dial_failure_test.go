@@ -265,7 +265,7 @@ func TestExitProbeReadsACoreSilentAboutAClosedStream(t *testing.T) {
 	if !errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "node.forward.closed" {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "外网保持关闭。（代码 node.forward.closed）"} {
+	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "公网 IPv4", "外网保持关闭。（代码 node.forward.closed）"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q: %v", want, err)
 		}
