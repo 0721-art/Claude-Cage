@@ -154,7 +154,11 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 	resp, err := client.Do(req)
 	if err != nil {
 		item.Status = DNSCheckConnection
-		item.Detail = classifyDNSCheckConnectionError(attemptCtx, err, tlsStarted.Load() && !tlsDone.Load())
+		handshake := tlsStarted.Load() && !tlsDone.Load()
+		item.Detail = classifyDNSCheckConnectionError(attemptCtx, err, handshake)
+		if handshake && connectionInterrupted(err) && coreInterfaceDialRefused(started) {
+			item.Detail = "interface"
+		}
 		item.DurationMS = time.Since(started).Milliseconds()
 		return item
 	}
