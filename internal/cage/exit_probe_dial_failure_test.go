@@ -228,3 +228,49 @@ func TestExitProbeIgnoresDialFailureBeforeTheProbe(t *testing.T) {
 		t.Fatalf("an earlier or non-core record must not change the classification: ip=%q err=%v", ip, err)
 	}
 }
+
+// closingServices accepts TCP and closes at once, as the core's local port
+// does when the node behind it drops the stream.
+func closingServices(t *testing.T) ([]exitProbeService, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	address := ln.Addr().String()
+	return []exitProbeService{{id: "a", name: "主检测服务", endpoint: "https://" + address}}, "http://" + address
+}
+
+// The core logs every node it cannot reach. With nothing logged and nothing
+// carried, not even to the plain connectivity address, the node itself is the
+// one that dropped the stream.
+func TestExitProbeReadsACoreSilentAboutAClosedStream(t *testing.T) {
+	services, reachability := closingServices(t)
+	_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 2 * time.Second}, services, time.Minute, reachability)
+	if !errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "" || !strings.Contains(err.Error(), "代理节点无法连通") {
+		t.Fatalf("without the core's log the probe must not read its silence: %v", err)
+	}
+	useDiagnosticStore(t)
+	_, err = probeExitIPServices(context.Background(), &http.Client{Timeout: 2 * time.Second}, services, time.Minute, reachability)
+	if !errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "node.forward.closed" {
+		t.Fatalf("got %v", err)
+	}
+	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "外网保持关闭。（代码 node.forward.closed）"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "client-fingerprint") || strings.Contains(err.Error(), "分段传输") {
+		t.Fatalf("advice for another failure: %v", err)
+	}
+}
