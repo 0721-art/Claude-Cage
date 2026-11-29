@@ -326,3 +326,34 @@ func TestRotatedBirthCacheFollowsFileChanges(t *testing.T) {
 		t.Fatal("expired rotated log retained from a stale cache entry")
 	}
 }
+
+// The file's time is coarser than the clock: an event recorded right after
+// since can leave the file saying it was last written before since.
+func TestEventsSinceReadsAFileWhoseTimeTrailsItsLastEvent(t *testing.T) {
+	store := New(t.TempDir())
+	if err := store.Record("info", "proxy", "before"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	since := time.Now()
+	if err := store.Record("warn", "proxy", "after"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(store.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		trailing := since.Add(-3 * time.Millisecond)
+		if err := os.Chtimes(filepath.Join(store.dir, entry.Name()), trailing, trailing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Message != "after" {
+		t.Fatalf("events = %+v", events)
+	}
+}

@@ -215,6 +215,10 @@ func (s *Store) Record(level, source, message string) error {
 	return s.appendEvents([]Event{{Level: level, Source: source, Message: message}})
 }
 
+// How far a file's modification time may trail the time of its last write:
+// two seconds on FAT, a few milliseconds on Linux.
+const fileTimeSlack = 2 * time.Second
+
 // EventsSince returns the stored, already redacted events of one source
 // recorded at or after since, oldest file first.
 func (s *Store) EventsSince(since time.Time, source string) ([]Event, error) {
@@ -225,7 +229,10 @@ func (s *Store) EventsSince(since time.Time, source string) ([]Event, error) {
 			return err
 		}
 		for _, info := range files {
-			if info.ModTime().Before(since) {
+			// Skipping a file only saves reading it; each event's own time
+			// decides. A file's time is coarser than the clock and can fall
+			// behind it, so a file written just after since may say earlier.
+			if info.ModTime().Before(since.Add(-fileTimeSlack)) {
 				continue
 			}
 			f, err := privateFile(filepath.Join(s.dir, info.Name()), os.O_RDONLY)
