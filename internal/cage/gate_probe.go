@@ -223,7 +223,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		if selected, _ := ctx.Value(selectedRouteProbe{}).(bool); !selected {
 			failure.Hop = ""
 		}
-		return "", dialFailureError(failure, reported)
+		return "", dialFailureError(failure, reported, "外网保持关闭。")
 	}
 	if allSchemeMismatch {
 		// A plain HTTP answer proves the node is reachable, so the
@@ -318,8 +318,9 @@ func coreDialFailure(since time.Time) (managedproxy.DialFailure, bool) {
 
 // dialFailureError says at which step the core was stopped, in the words of
 // that step: what to check differs for each, and none of them is helped by
-// what a failed handshake with the target site would suggest.
-func dialFailureError(failure managedproxy.DialFailure, reported []string) error {
+// what a failed handshake with the target site would suggest. closed ends the
+// message with what the failure means for the check that met it.
+func dialFailureError(failure managedproxy.DialFailure, reported []string, closed string) error {
 	node := "代理节点"
 	switch failure.Hop {
 	case managedproxy.RouteHopSingle:
@@ -329,10 +330,7 @@ func dialFailureError(failure managedproxy.DialFailure, reported []string) error
 	case managedproxy.RouteHopExit:
 		node = "代理链中的最终出口节点"
 	}
-	const (
-		notTheTarget = "这不是目标网站的 TLS 问题，开启“TLS ClientHello 分段传输兼容模式”不会有帮助。"
-		closed       = "外网保持关闭。"
-	)
+	const notTheTarget = "这不是目标网站的 TLS 问题，开启“TLS ClientHello 分段传输兼容模式”不会有帮助。"
 	action, reason, next, cause := "", "", "", error(nil)
 	switch failure.Stage {
 	case managedproxy.DialStageBind:

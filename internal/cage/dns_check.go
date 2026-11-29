@@ -51,6 +51,10 @@ type DNSCheckResult struct {
 	Target    string             `json:"target"`
 	OK        bool               `json:"ok"`
 	Endpoints []DNSEndpointCheck `json:"endpoints"`
+	// Set when no endpoint answered and the proxy core logged that it could
+	// not reach the node: the endpoints then failed for that reason, whatever
+	// each of them appears to say.
+	NodeFailure string `json:"node_failure,omitempty"`
 }
 
 // CheckDNS tests every configured encrypted DNS endpoint in cfg through cfg's
@@ -100,6 +104,7 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") },
 	}
 
+	started := time.Now()
 	endpoints := cfg.DNSEndpoints()
 	explicit := cleanList(append([]string{cfg.DNSURL}, cfg.DNS.FallbackURLs()...))
 	results := make([]DNSEndpointCheck, 0, len(endpoints))
@@ -117,7 +122,16 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 		}
 		results = append(results, item)
 	}
-	return DNSCheckResult{Target: target, OK: anyOK, Endpoints: results}, nil
+	result := DNSCheckResult{Target: target, OK: anyOK, Endpoints: results}
+	if !anyOK {
+		if failure, logged := coreDialFailure(started); logged {
+			// The hop is known for the applied route only; this check may run
+			// on settings that are not applied yet.
+			failure.Hop = ""
+			result.NodeFailure = dialFailureError(failure, nil, "加密 DNS 端点因此都无法连通，与端点本身无关。").Error()
+		}
+	}
+	return result, nil
 }
 
 func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, endpoint, role string, wire []byte) DNSEndpointCheck {
