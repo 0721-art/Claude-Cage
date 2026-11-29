@@ -131,8 +131,7 @@ type Server struct {
 	clientBridge                                     serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
-	// defaultPluginsMu serializes reading and writing default-plugins.json.
-	defaultPluginsMu sync.Mutex
+	defaultPlugins   defaultPlugins
 	// draftStoreOverride stands in for the guest extension-submissions folder in tests.
 	draftStoreOverride string
 	// safetyProbeControl stands in for the guest safety probe's SSH command in tests.
@@ -291,7 +290,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 				return err
 			}
 		}
-		s.ensureDefaultPlugins()
+		s.bundledPlugins().ensure()
 		if e := s.retireLocalProxyCore(); e != nil {
 			// Revoke the gate even if the old process cannot be stopped.
 			// Keep the workbench available for importing its replacement.
