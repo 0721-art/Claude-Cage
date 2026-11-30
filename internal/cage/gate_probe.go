@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/miekg/dns"
@@ -126,6 +127,10 @@ var (
 	ErrProxyBindFailed      = errors.New("proxy could not leave through its network interface")
 	ErrProxyResolveFailed   = errors.New("proxy node address not resolved")
 	ErrProxyHandshakeFailed = errors.New("proxy node did not accept the handshake")
+	// ErrInterfaceDialRefused reports that Windows refused the managed proxy
+	// core's own connection to a proxy server (WSAEADDRNOTAVAIL) while the
+	// exit probe ran, so no request left the host.
+	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
 
 type exitProbeStageTiming struct {
@@ -165,6 +170,8 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	allProxyConnectFailed := true
 	allTLSHandshakeFailed := true
 	allSchemeMismatch := true
+	allHandshakeInterruptions := true
+	allHandshakeUnanswered := true
 	started, pending := 1, 1
 	start(0)
 	timer := time.NewTimer(stagger)
@@ -195,11 +202,19 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s stage=%s dial_ms=%d tls_ms=%d ttfb_ms=%d duration_ms=%d error=%v cause=%v", service.id, result.timing.stage, result.timing.dialMS, result.timing.tlsMS, result.timing.ttfbMS, result.duration.Milliseconds(), result.err, errors.Unwrap(result.err)))
 		failures[result.index] = service.name + "：" + result.err.Error()
 		var networkError net.Error
-		if !errors.Is(result.err, context.DeadlineExceeded) && !(errors.As(result.err, &networkError) && networkError.Timeout()) {
+		timedOut := errors.Is(result.err, context.DeadlineExceeded) || (errors.As(result.err, &networkError) && networkError.Timeout())
+		if !timedOut {
 			allTimedOut = false
 		}
 		if !result.timing.proxyError {
 			allProxyConnectFailed = false
+		}
+		interrupted := result.timing.tlsError && connectionInterrupted(result.err)
+		if !interrupted {
+			allHandshakeInterruptions = false
+		}
+		if !interrupted && !(result.timing.tlsError && timedOut) {
+			allHandshakeUnanswered = false
 		}
 		if !result.timing.tlsError {
 			allTLSHandshakeFailed = false
@@ -222,10 +237,13 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
 	}
-	if failure, logged := coreDialFailure(probeStarted); logged {
+	failure, logged := coreDialFailure(probeStarted)
+	if logged && allHandshakeUnanswered {
 		// The core never reached the node, so the tunnel carried nothing to a
-		// target site: any timeout or EOF seen by the services is a
-		// consequence, and what they suggest would not help.
+		// target site: the timeout or EOF each service saw in its handshake is
+		// a consequence, and what they suggest would not help. The core log is
+		// shared with other traffic, so it never explains a request that got
+		// an answer, a certificate or another error of its own.
 		if selected, _ := ctx.Value(selectedRouteProbe{}).(bool); !selected {
 			failure.Hop = ""
 		}
@@ -238,6 +256,12 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// fallback web server, which produces exactly this answer.
 		return "", usererror.New("通过所选代理建立 TLS 连接", strings.Join(reported, "；"), "节点没有按代理协议转发请求，而是直接返回了网页响应，常见于节点的密码、协议、端口或传输设置与服务端不一致，或代理核心与该节点不兼容；请核对节点配置后重新导入并应用，或切换代理节点；外网保持关闭。", errors.Join(ErrTLSHandshakeFailed, http.ErrSchemeMismatch))
 	}
+	if allHandshakeInterruptions && coreInterfaceDialRefused(probeStarted) {
+		// The core log is shared with concurrent requests. Its refusal can
+		// explain an interrupted handshake, but never a response, timeout,
+		// certificate failure or another specific error from this probe.
+		return "", interfaceDialRefusedError(reported)
+	}
 	if allTLSHandshakeFailed && !allTimedOut {
 		// The bundled core grants a SOCKS5 CONNECT before it dials the node,
 		// so a refused, unauthenticated or unroutable node also ends here as
@@ -245,7 +269,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// connectivity address has a handshake problem.
 		if reachability != "" && ctx.Err() == nil {
 			if reached, _ := proxyReaches(ctx, client, reachability); !reached {
-				if diagnostics.Default() != nil {
+				if diagnostics.Default() != nil && !logged {
 					// The core logs every node it cannot reach, and it logged
 					// none during this probe: the node most likely took the
 					// connection and closed it without carrying anything.
@@ -415,6 +439,39 @@ func dialFailureError(failure managedproxy.DialFailure, reported []string, close
 		reason += "；" + strings.Join(reported, "；")
 	}
 	return usererror.Coded("node."+failure.Stage+"."+failure.Cause, action, reason, next, cause)
+}
+
+func connectionInterrupted(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED)
+}
+
+// coreInterfaceDialRefused reports whether the managed proxy core logged a
+// Windows WSAEADDRNOTAVAIL refusal for its own connection since the given time.
+func coreInterfaceDialRefused(since time.Time) bool {
+	store := diagnostics.Default()
+	if store == nil {
+		return false
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		return false
+	}
+	for _, event := range events {
+		if managedproxy.InterfaceDialRefused(event.Message) {
+			return true
+		}
+	}
+	return false
+}
+
+func interfaceDialRefusedError(reported []string) error {
+	reason := "代理核心经本机网卡连接代理节点时被 Windows 拒绝（核心日志：connectex: The requested address is not valid in its context，Winsock 错误 10049）；本次检测的 TLS 连接也在收到响应前中断"
+	if len(reported) > 0 {
+		reason += "；" + strings.Join(reported, "；")
+	}
+	next := "常见原因是代理核心绑定的本机网卡在当前网络下无法发起连接，也可能是节点域名被解析为无效地址（如 0.0.0.0）。如果拨号失败来自所选节点，更换加密 DNS 端点、开启“TLS ClientHello 分段传输兼容模式”或修改 client-fingerprint 都不会有帮助。可在“诊断”中重启 Cage 核心，或重新连接当前网络、改用有线网络后重试；仍失败时请导出诊断包反馈；外网保持关闭。"
+	return usererror.Coded("node."+managedproxy.DialStageBind+".address-unavailable", "本机网卡连接代理节点", reason, next, ErrInterfaceDialRefused)
 }
 
 // proxyReaches reports whether one GET to endpoint returned HTTP 204 through
@@ -722,6 +779,8 @@ func diagnosticProbeReason(err error) string {
 		return "proxy_resolve"
 	case errors.Is(err, ErrProxyHandshakeFailed):
 		return "proxy_handshake"
+	case errors.Is(err, ErrInterfaceDialRefused):
+		return "interface_dial"
 	case errors.Is(err, ErrTLSHandshakeFailed) && errors.Is(err, ErrExitProbeTimeout):
 		return "tls_timeout"
 	case errors.Is(err, ErrTLSHandshakeFailed):

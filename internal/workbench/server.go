@@ -158,6 +158,7 @@ type Server struct {
 	networkPaused           bool
 	proxyNetworkLost        bool
 	proxyNetworkRetry       time.Time
+	pendingProxyRefresh     *pendingProxyRefresh // Accessed by serialized proxy operations.
 	proxyInterfaceLost      bool
 	proxyInterfaceError     string
 	proxyBindingCheck       proxyBindingCheck
@@ -689,6 +690,9 @@ func (s *Server) handler() http.Handler {
 				if access == accountAccessDesktopOnly {
 					w.Header().Set("X-Cage-Recovery", "desktop-account-mobile-access")
 					http.Error(w, s.account.desktopOnlyMobileMessage(), http.StatusLocked)
+					return
+				}
+				if access == accountAccessLocked && phoneRoom == nil && s.account.exists() && s.lockedAgentRead(w, r) {
 					return
 				}
 				s.account.markMissingAccount(w)

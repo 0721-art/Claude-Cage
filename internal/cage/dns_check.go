@@ -108,7 +108,7 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 	endpoints := cfg.DNSEndpoints()
 	explicit := cleanList(append([]string{cfg.DNSURL}, cfg.DNS.FallbackURLs()...))
 	results := make([]DNSEndpointCheck, 0, len(endpoints))
-	anyOK := false
+	anyOK, unanswered := false, len(endpoints) > 0
 	for i, endpoint := range endpoints {
 		role := "fallback"
 		if i == 0 {
@@ -116,14 +116,18 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 		} else if cfg.DNS.PublicFallback && i == len(endpoints)-1 && endpoint == PublicDNSFallback && len(endpoints) > len(explicit) {
 			role = "public_fallback"
 		}
-		item := e.checkOneDNSEndpoint(ctx, client, endpoint, role, wire)
+		item, silent := e.checkOneDNSEndpoint(ctx, client, endpoint, role, wire)
 		if item.Status == DNSCheckOK {
 			anyOK = true
 		}
+		unanswered = unanswered && silent
 		results = append(results, item)
 	}
 	result := DNSCheckResult{Target: target, OK: anyOK, Endpoints: results}
-	if !anyOK {
+	if unanswered {
+		// The core log is shared with other traffic: it explains endpoints
+		// that all went silent in the handshake, never one that answered or
+		// failed in a way of its own.
 		if failure, logged := coreDialFailure(started); logged {
 			// The hop is known for the applied route only; this check may run
 			// on settings that are not applied yet.
@@ -134,9 +138,11 @@ func (e *Egress) CheckDNSEndpoints(ctx context.Context, cfg Config, target strin
 	return result, nil
 }
 
-func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, endpoint, role string, wire []byte) DNSEndpointCheck {
+// checkOneDNSEndpoint also reports whether the endpoint went silent: its TLS
+// handshake was cut off or timed out before anything came back.
+func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, endpoint, role string, wire []byte) (item DNSEndpointCheck, silent bool) {
 	started := time.Now()
-	item := DNSEndpointCheck{
+	item = DNSEndpointCheck{
 		Host: DNSHost(endpoint),
 		Role: role,
 	}
@@ -160,7 +166,7 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 		item.Status = DNSCheckConnection
 		item.Detail = "connection"
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
@@ -168,9 +174,13 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 	resp, err := client.Do(req)
 	if err != nil {
 		item.Status = DNSCheckConnection
-		item.Detail = classifyDNSCheckConnectionError(attemptCtx, err, tlsStarted.Load() && !tlsDone.Load())
+		handshake := tlsStarted.Load() && !tlsDone.Load()
+		item.Detail = classifyDNSCheckConnectionError(attemptCtx, err, handshake)
+		if handshake && connectionInterrupted(err) && coreInterfaceDialRefused(started) {
+			item.Detail = "interface"
+		}
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, handshake && (connectionInterrupted(err) || item.Detail == "timeout")
 	}
 	defer resp.Body.Close()
 
@@ -179,7 +189,7 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 		item.Status = DNSCheckResponse
 		item.Detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
@@ -187,7 +197,7 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 		item.Status = DNSCheckConnection
 		item.Detail = classifyDNSCheckConnectionError(attemptCtx, err, false)
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 
 	reply := new(dns.Msg)
@@ -195,7 +205,7 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 		item.Status = DNSCheckResponse
 		item.Detail = "invalid_response"
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 	if reply.Rcode != dns.RcodeSuccess {
 		code := dns.RcodeToString[reply.Rcode]
@@ -205,7 +215,7 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 		item.Status = DNSCheckResponse
 		item.Detail = code
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 
 	seen := map[string]bool{}
@@ -234,11 +244,11 @@ func (e *Egress) checkOneDNSEndpoint(ctx context.Context, client *http.Client, e
 	if len(item.Addresses) == 0 {
 		item.Status = DNSCheckNoAddress
 		item.DurationMS = time.Since(started).Milliseconds()
-		return item
+		return item, false
 	}
 	item.Status = DNSCheckOK
 	item.DurationMS = time.Since(started).Milliseconds()
-	return item
+	return item, false
 }
 
 func classifyDNSCheckConnectionError(ctx context.Context, err error, tlsHandshake bool) string {

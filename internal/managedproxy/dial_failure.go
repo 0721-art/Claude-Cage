@@ -93,9 +93,9 @@ var dialFailureRules = []struct {
 	{regexp.MustCompile(`(?i)dns resolve failed|all DNS requests failed`), DialStageResolve, "unavailable"},
 
 	{regexp.MustCompile(`(?i)no such device|interface not found|no such network interface|addr not found`), DialStageBind, "interface-missing"},
-	// With the interface chosen but no source address the system can use,
-	// Windows answers 10049 to connect rather than to bind (issue 1106).
-	{regexp.MustCompile(`(?i)can(?:no|')t assign requested address|requested address is not valid in its context|在其上下文中，该请求的地址无效`), DialStageBind, "address-unavailable"},
+	// Windows words the same refusal differently and also gives it for a
+	// node name resolved to 0.0.0.0: InterfaceDialRefused reads that one.
+	{regexp.MustCompile(`(?i)can(?:no|')t assign requested address`), DialStageBind, "address-unavailable"},
 	{regexp.MustCompile(`\bbind: `), DialStageBind, "refused"},
 
 	{regexp.MustCompile(`(?i)connection refused|actively refused|积极拒绝`), DialStageConnect, "refused"},

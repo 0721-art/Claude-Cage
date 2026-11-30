@@ -32,10 +32,7 @@ func TestClassifyDialFailure(t *testing.T) {
 		{"UDP without answer", dial + `context deadline exceeded"`, DialStageHandshake, "timeout"},
 		// Issue 770: the port answers and the handshake never completes.
 		{"handshake without answer", dial + `203.0.113.5:610 connect error: context deadline exceeded"`, DialStageHandshake, "timeout"},
-		// Issue 1106, Windows 10 with IP_UNICAST_IF set and no usable source address.
-		{"Windows 10049", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: The requested address is not valid in its context."`, DialStageBind, "address-unavailable"},
 		// From Go's error tables for the other systems; not captured from a core running there.
-		{"Windows 10049 in Chinese", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: 在其上下文中，该请求的地址无效。"`, DialStageBind, "address-unavailable"},
 		{"Windows refused", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: No connection could be made because the target machine actively refused it."`, DialStageConnect, "refused"},
 		{"Windows refused in Chinese", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: 由于目标计算机积极拒绝，无法连接。"`, DialStageConnect, "refused"},
 		{"Windows timeout", dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."`, DialStageConnect, "timeout"},
@@ -64,6 +61,10 @@ func TestClassifyDialFailure(t *testing.T) {
 		"REALITY Authentication: true",
 		"unreality authentication failed",
 		dial + `203.0.113.5:443 connect error: something this table has never seen"`,
+		// Issue 1106: Windows also says this of a node name resolved to
+		// 0.0.0.0, so InterfaceDialRefused reads it with its own advice.
+		dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: The requested address is not valid in its context."`,
+		dial + `203.0.113.5:443 connect error: dial tcp 203.0.113.5:443: connectex: 在其上下文中，该请求的地址无效。"`,
 	} {
 		if failure, ok := ClassifyDialFailure(line); ok {
 			t.Errorf("classified as %+v: %s", failure, line)
@@ -105,7 +106,7 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 			DialFailure{DialStageHandshake, "closed", RouteHopExit}},
 		{"single", single(`"2001:db8::1"`), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: [2001:db8::1]:443 connect error: REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", RouteHopSingle}},
-		{"single unbound", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: connectex: The requested address is not valid in its context.",
+		{"single unbound", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: dial tcp 198.51.100.1:443: connect: can't assign requested address",
 			DialFailure{DialStageBind, "address-unavailable", RouteHopSingle}},
 		{"shared endpoint", "proxies: [{name: " + relay + ", type: vless, server: 198.51.100.1, port: 443}, {name: " + exit + ", type: vless, server: 198.51.100.1, port: 443, dialer-proxy: " + relay + "}]\nproxy-groups: [{name: CAGE, type: select, proxies: [" + exit + "]}]\n",
 			"[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: 198.51.100.1:443 connect error: REALITY authentication failed",

@@ -119,7 +119,8 @@ func TestExitProbeReportsCoreRealityAuthFailure(t *testing.T) {
 	}
 }
 
-// Whatever the services saw, the step the core logged decides the report.
+// When no service got an answer in its handshake, the step the core logged
+// decides the report.
 func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 	for _, tc := range []struct {
 		stage, cause string
@@ -187,6 +188,42 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 			}
 			if reason := diagnosticProbeReason(err); reason != tc.reason {
 				t.Fatalf("diagnostic reason = %q", reason)
+			}
+		})
+	}
+}
+
+// The core log is shared with other traffic. A service that got an answer, or
+// failed on a certificate of its own, was carried by the node, whatever the
+// core logged meanwhile.
+func TestExitProbeKeepsAnAnswerDespiteALoggedDialFailure(t *testing.T) {
+	store := useDiagnosticStore(t)
+	logged := func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			_ = store.Record("warn", "proxy", dialFailureRecord(managedproxy.DialStageConnect, "refused", managedproxy.RouteHopSingle))
+		}
+	}
+	plain := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	plain.Config.ConnState = logged
+	plain.Start()
+	defer plain.Close()
+	untrusted := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	untrusted.Config.ConnState = logged
+	untrusted.StartTLS()
+	defer untrusted.Close()
+	for _, tc := range []struct {
+		name, endpoint string
+		want           error
+	}{
+		{"plain HTTP answer", "https://" + strings.TrimPrefix(plain.URL, "http://"), http.ErrSchemeMismatch},
+		{"certificate of its own", untrusted.URL, ErrTLSHandshakeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			services := []exitProbeService{{id: "a", name: "主检测服务", endpoint: tc.endpoint}}
+			ctx := context.WithValue(context.Background(), selectedRouteProbe{}, true)
+			_, err := probeExitIPServices(ctx, &http.Client{Timeout: 2 * time.Second}, services, time.Minute, "")
+			if !errors.Is(err, tc.want) || errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "" {
+				t.Fatalf("got %v (code %q)", err, usererror.Code(err))
 			}
 		})
 	}

@@ -65,6 +65,8 @@ func diagnosticFailureDetail(obs networkObservation) string {
 		return "内部检测未能解析代理节点地址"
 	case "proxy_handshake":
 		return "内部检测与代理节点握手失败"
+	case "interface_dial":
+		return "内部检测本机网卡无法连接代理节点"
 	case "proxy_connect":
 		return "内部检测代理连接失败"
 	case "probe_failed":

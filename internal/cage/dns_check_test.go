@@ -251,3 +251,33 @@ func TestCheckDNSKeepsQuietAboutTheNodeWhenAnEndpointAnswers(t *testing.T) {
 		t.Fatalf("a working endpoint must not be overruled: %+v", result)
 	}
 }
+
+// An endpoint whose certificate fails was reached through the node, so a dial
+// failure the core logged for other traffic says nothing about it.
+func TestCheckDNSKeepsAnEndpointsOwnFailureDespiteALoggedDialFailure(t *testing.T) {
+	store := useDiagnosticStore(t)
+	p, _ := testProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL = p.URL
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			_ = store.Record("warn", "proxy", dialFailureRecord("connect", "refused", ""))
+		}
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	cfg.DNSURL = server.URL + "/dns-query"
+	e, err := NewEgress(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.client.CloseIdleConnections()
+	result, err := e.CheckDNSEndpoints(t.Context(), cfg, DefaultDNSCheckTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OK || len(result.Endpoints) != 1 || result.Endpoints[0].Detail != "tls" || result.NodeFailure != "" {
+		t.Fatalf("an endpoint's own failure must not be put on the node: %+v", result)
+	}
+}

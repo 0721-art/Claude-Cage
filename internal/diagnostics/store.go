@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -215,10 +216,6 @@ func (s *Store) Record(level, source, message string) error {
 	return s.appendEvents([]Event{{Level: level, Source: source, Message: message}})
 }
 
-// How far a file's modification time may trail the time of its last write:
-// two seconds on FAT, a few milliseconds on Linux.
-const fileTimeSlack = 2 * time.Second
-
 // EventsSince returns the stored, already redacted events of one source
 // recorded at or after since, oldest file first.
 func (s *Store) EventsSince(since time.Time, source string) ([]Event, error) {
@@ -229,11 +226,14 @@ func (s *Store) EventsSince(since time.Time, source string) ([]Event, error) {
 			return err
 		}
 		for _, info := range files {
-			// Skipping a file only saves reading it; each event's own time
-			// decides. A file's time is coarser than the clock and can fall
-			// behind it, so a file written just after since may say earlier.
-			if info.ModTime().Before(since.Add(-fileTimeSlack)) {
-				continue
+			// A newly written file's mtime can lag its record timestamps
+			// by a kernel clock tick. Only our rotation timestamp provides
+			// an upper bound; the active file is filtered record by record.
+			name := strings.TrimPrefix(info.Name(), "events-")
+			if stamp, _, ok := strings.Cut(name, "-"); ok {
+				if rotation, err := strconv.ParseInt(stamp, 10, 64); err == nil && time.Unix(0, rotation).Before(since) {
+					continue
+				}
 			}
 			f, err := privateFile(filepath.Join(s.dir, info.Name()), os.O_RDONLY)
 			if err != nil {

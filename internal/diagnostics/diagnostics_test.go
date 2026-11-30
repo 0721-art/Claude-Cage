@@ -327,33 +327,39 @@ func TestRotatedBirthCacheFollowsFileChanges(t *testing.T) {
 	}
 }
 
-// The file's time is coarser than the clock: an event recorded right after
-// since can leave the file saying it was last written before since.
-func TestEventsSinceReadsAFileWhoseTimeTrailsItsLastEvent(t *testing.T) {
-	store := New(t.TempDir())
-	if err := store.Record("info", "proxy", "before"); err != nil {
-		t.Fatal(err)
+func TestEventsSinceUsesRecordTimestampsAcrossRotation(t *testing.T) {
+	s := New(t.TempDir())
+	s.fileBytes = 1 // Rotate on each subsequent record.
+	start := time.Now().UTC()
+	at := start.Add(-time.Millisecond)
+	s.now = func() time.Time { return at }
+	for _, message := range []string{"before", "at start", "after"} {
+		if err := s.Record("warn", "proxy", message); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(time.Millisecond)
 	}
-	time.Sleep(5 * time.Millisecond)
-	since := time.Now()
-	if err := store.Record("warn", "proxy", "after"); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(store.dir)
+	files, err := s.files()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		trailing := since.Add(-3 * time.Millisecond)
-		if err := os.Chtimes(filepath.Join(store.dir, entry.Name()), trailing, trailing); err != nil {
+	// Linux can assign the same coarse mtime to all writes in one tick,
+	// even though the individual events have distinct wall-clock times.
+	tick := start.Add(-4 * time.Millisecond)
+	for _, file := range files {
+		if err := os.Chtimes(filepath.Join(s.dir, file.Name()), tick, tick); err != nil {
 			t.Fatal(err)
 		}
 	}
-	events, err := store.EventsSince(since, "proxy")
+	events, err := s.EventsSince(start, "proxy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].Message != "after" {
-		t.Fatalf("events = %+v", events)
+	got := map[string]bool{}
+	for _, event := range events {
+		got[event.Message] = true
+	}
+	if len(events) != 2 || !got["at start"] || !got["after"] {
+		t.Fatalf("expected events from the boundary onward in rotated and active files, got %+v", events)
 	}
 }

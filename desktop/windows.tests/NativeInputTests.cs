@@ -113,6 +113,34 @@ internal static class NativeInputTests
         var restored = new byte[256];
         if (!GetKeyboardState(restored)) throw new Win32Exception(Marshal.GetLastWin32Error());
         Check(original.SequenceEqual(restored), "test thread keyboard state was not restored");
+
+        // The fixture window is never in the foreground, so losing focus here
+        // is a switch to another window, as with Alt+Tab.
+        var lostFocus = typeof(Control).GetMethod("OnLostFocus", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        events.Clear();
+        down.Invoke(input, [new KeyEventArgs(Keys.Menu | Keys.Alt)]);
+        lostFocus.Invoke(input, [EventArgs.Empty]);
+        Check(events.Count == 2 && Equals(events[0]["kind"], "keydown") && Equals(events[1]["kind"], "keyup") &&
+            Equals(events[1]["code"], "AltLeft") && Equals(events[1]["owner"], owner),
+            "switching windows must release keys still held in the remote field");
+        Check(input.ProcessRequest(JsonSerializer.SerializeToElement(new {
+            owner, operation = "caret", x = 0, y = 0, height = 24,
+        }), web, 1, out _), "switching windows must keep the remote field for reactivation");
+        events.Clear();
+        lostFocus.Invoke(input, [EventArgs.Empty]);
+        Check(events.Count == 0, "released keys must not be released again");
+
+        var readKeyMessage = typeof(NativeInput).GetMethod("ReadKeyMessage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        foreach (var scanCode in new[] { 0x2a, 0x36 }) {
+            // WM_KEYDOWN reports VK_SHIFT for both sides; its scan code distinguishes them.
+            var message = Message.Create(input.Handle, 0x100, (IntPtr)Keys.ShiftKey, (IntPtr)(1 | (scanCode << 16)));
+            readKeyMessage.Invoke(input, [message]);
+            down.Invoke(input, [new KeyEventArgs(Keys.ShiftKey | Keys.Shift)]);
+        }
+        lostFocus.Invoke(input, [EventArgs.Empty]);
+        var released = events.Where(e => Equals(e["kind"], "keyup")).Select(e => (string)e["code"]!).Order().ToArray();
+        Check(released.SequenceEqual(new[] { "ShiftLeft", "ShiftRight" }),
+            "switching windows must release both physical Shift keys");
         Check(!input.ProcessRequest(JsonSerializer.SerializeToElement(new {
             owner = Guid.NewGuid().ToString(), operation = "deactivate",
         }), web, 1, out var returnedFocus), "another owner must not release native input");
@@ -125,7 +153,7 @@ internal static class NativeInputTests
             owner, operation = "caret", x = 0, y = 0, height = 24,
         }), web, 1, out returnedFocus), "a released owner must not update native input");
         Check(!returnedFocus, "a stale owner must not confirm focus return");
-        Console.WriteLine($"Windows native input: {assertions} assertions passed; CapsLock on/off, Shift combinations, printable/command down/up, thread state restored.");
+        Console.WriteLine($"Windows native input: {assertions} assertions passed; CapsLock on/off, Shift combinations, printable/command down/up, window switch, thread state restored.");
     }
 
     [DllImport("user32.dll", SetLastError = true)]
