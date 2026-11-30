@@ -37,13 +37,19 @@ index 4e6a5794..407db8d7 100644
  	} else if bootDone != nil {
  		close(bootDone)
 diff --git a/pkg/hostagent/requirements.go b/pkg/hostagent/requirements.go
-index 0a565e8f..e9f9657e 100644
+index 6137f958..46e554f2 100644
 --- a/pkg/hostagent/requirements.go
 +++ b/pkg/hostagent/requirements.go
-@@ -22,8 +22,28 @@ import (
+@@ -21,22 +21,47 @@ import (
  	"github.com/lima-vm/lima/v2/pkg/sshutil"
  )
  
+-func (a *HostAgent) waitForRequirements(label string, requirements []requirement) error {
+-	const (
+-		retries       = 200
+-		sleepDuration = 3 * time.Second
+-	)
+-	var errs []error
 +func (a *HostAgent) waitForFinalRequirements(ctx context.Context, bootDeadline time.Time) error {
 +	if *a.instConfig.OS == limatype.WINDOWS {
 +		return a.waitForRequirements("final", a.finalWinRequirements())
@@ -64,18 +70,9 @@ index 0a565e8f..e9f9657e 100644
 +		return nil
 +	})
 +}
-+
- func (a *HostAgent) waitForRequirements(label string, requirements []requirement) error {
--	const sleepDuration = 3 * time.Second
- 	retries := 200
- 	if *a.instConfig.OS == limatype.DARWIN && *a.instConfig.VMType == limatype.QEMU {
- 		var opts limatype.QEMUOpts
-@@ -33,17 +53,24 @@ func (a *HostAgent) waitForRequirements(label string, requirements []requirement
- 			retries = 1200
- 		}
- 	}
--	var errs []error
--
+ 
++func (a *HostAgent) waitForRequirements(label string, requirements []requirement) error {
++	const retries = 200
  	fn := a.waitForRequirement
  	if *a.instConfig.OS == limatype.WINDOWS {
  		fn = a.waitForWinRequirement
@@ -98,7 +95,7 @@ index 0a565e8f..e9f9657e 100644
  			err := fn(req)
  			if err == nil {
  				logrus.Infof("The %s requirement %d of %d is satisfied", label, i+1, len(requirements))
-@@ -54,11 +81,15 @@ func (a *HostAgent) waitForRequirements(label string, requirements []requirement
+@@ -47,11 +72,15 @@ func (a *HostAgent) waitForRequirements(label string, requirements []requirement
  				errs = append(errs, fmt.Errorf("failed to satisfy the %s requirement %d of %d %#q: %s; skipping further checks: %w", label, i+1, len(requirements), req.description, req.debugHint, err))
  				return errors.Join(errs...)
  			}
