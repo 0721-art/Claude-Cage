@@ -3522,5 +3522,13 @@
   "向上拆分": "Scinder vers le haut",
   "向下拆分": "Scinder vers le bas",
   "调整终端窗格宽度": "Ajuster la largeur des terminaux",
-  "调整终端窗格高度": "Ajuster la hauteur des terminaux"
+  "调整终端窗格高度": "Ajuster la hauteur des terminaux",
+  "修改主机名": "Modifier le nom d’hôte",
+  "请输入 1–15 个字符，以字母开头，可包含字母、数字和连字符，末尾须为字母或数字。": "Saisissez de 1 à 15 caractères. Commencez par une lettre, utilisez des lettres, des chiffres et des tirets, puis terminez par une lettre ou un chiffre.",
+  "保存会重启 Cage 环境并中断运行中的终端和任务。项目文件和浏览器资料会保留。": "L’enregistrement redémarre l’environnement Cage et interrompt les terminaux et tâches en cours. Les fichiers de projet et les données du navigateur sont conservés.",
+  "恢复上次主机名修改": "Reprendre la dernière modification du nom d’hôte",
+  "当前主机名为 {0}。": "Le nom d’hôte actuel est {0}.",
+  "正在安全关闭 Chromium": "Fermeture sécurisée de Chromium",
+  "正在重启 Cage 环境": "Redémarrage de l’environnement Cage",
+  "正在恢复原主机名配置": "Restauration de la configuration précédente du nom d’hôte"
 }
