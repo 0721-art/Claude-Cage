@@ -38,7 +38,7 @@ func (s *Server) startMonitors() {
 	s.mu.Unlock()
 	go func() {
 		defer s.monitors.Done()
-		s.monitorTokenUsage(ctx)
+		s.usage().watch(ctx, s.busy, func() (context.Context, bool) { return s.account.access() })
 	}()
 	go func() { defer s.monitors.Done(); s.monitorDesktopCodex(ctx) }()
 	go func() { defer s.monitors.Done(); s.monitorTerminalNotifications(ctx) }()
@@ -149,7 +149,7 @@ func (s *Server) closeService() error {
 		if browser != nil {
 			browser.close()
 		}
-		s.controlSession.close()
+		s.link().session.close()
 		s.closeErr = s.closeProxyGate("控制服务正在退出，外网保持关闭")
 		s.closeErr = errors.Join(s.closeErr, managedproxy.Stop(s.profile))
 		if s.controlPublished {
