@@ -59,8 +59,7 @@ type Server struct {
 	browserViews                                     displayViewDemand
 	desktopStatus                                    desktopStatusCache
 	agentNativeQueue                                 agentNativeQueue
-	clipboardFiles                                   map[string]clipboardFileSelection
-	clipboardRelease                                 func([]string)
+	clipboardSelections                              clipboardSelections
 	clipboardCancel                                  context.CancelFunc
 	clipboardDone                                    chan struct{}
 	clipboardDesktop                                 string
@@ -81,18 +80,15 @@ type Server struct {
 	closing                                          bool
 	shutdown                                         func()
 	claudeAccounts                                   claudeAccountManager
-	tokenUsage                                       tokenUsageManager
+	tokenUsage                                       tokenUsageService
 	accountNetworks                                  accountNetworks
-	favoritesMu                                      sync.Mutex
+	favoriteStore                                    favoriteStore
 	diagnosticMu                                     sync.Mutex
-	diagnosticRateMu                                 sync.Mutex
-	diagnosticWindow                                 time.Time
-	diagnosticCount                                  int
+	diagnosticReports                                eventBudget
 	guestThemeMu                                     sync.Mutex
-	tickets                                          map[string]time.Time
-	ticketScopes                                     map[string]ticketScope
+	tickets                                          sessionTickets
 	browserControl                                   *browserClient
-	controlSession                                   guestSession
+	guestLink                                        guestLink
 	op                                               sync.Mutex
 	profile, configPath, exe, origin, token, session string
 	mu                                               sync.Mutex
@@ -134,8 +130,7 @@ type Server struct {
 	clientBridge                                     serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
-	// defaultPluginsMu serializes reading and writing default-plugins.json.
-	defaultPluginsMu sync.Mutex
+	defaultPlugins   defaultPlugins
 	// draftStoreOverride stands in for the guest extension-submissions folder in tests.
 	draftStoreOverride string
 	// safetyProbeControl stands in for the guest safety probe's SSH command in tests.
@@ -295,7 +290,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 				return err
 			}
 		}
-		s.ensureDefaultPlugins()
+		s.bundledPlugins().ensure()
 		if e := s.retireLocalProxyCore(); e != nil {
 			// Revoke the gate even if the old process cannot be stopped.
 			// Keep the workbench available for importing its replacement.
@@ -454,8 +449,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
-	mux.HandleFunc("GET /api/token-usage", s.getTokenUsage)
-	mux.HandleFunc("POST /api/token-usage", s.mutateTokenUsage)
+	mux.HandleFunc("GET /api/token-usage", s.usage().get)
+	mux.HandleFunc("POST /api/token-usage", s.usage().mutate)
 	mux.HandleFunc("GET /api/vault", s.vaultList)
 	mux.HandleFunc("POST /api/vault", s.vaultMutation)
 	mux.HandleFunc("POST /api/vault/browser", s.vaultBrowser)
@@ -1226,47 +1221,15 @@ const (
 	ticketTrustedView
 )
 
-func (s *Server) issueTicket() string {
-	return s.issueScopedTicket(ticketPlain)
-}
+func (s *Server) issueTicket() string { return s.tickets.issue(ticketPlain) }
 
-func (s *Server) issueScopedTicket(scope ticketScope) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.tickets == nil {
-		s.tickets = map[string]time.Time{}
-	}
-	if s.ticketScopes == nil {
-		s.ticketScopes = map[string]ticketScope{}
-	}
-	for token, expires := range s.tickets {
-		if time.Now().After(expires) {
-			delete(s.tickets, token)
-			delete(s.ticketScopes, token)
-		}
-	}
-	token := randomToken()
-	s.tickets[token] = time.Now().Add(time.Minute)
-	if scope != ticketPlain {
-		s.ticketScopes[token] = scope
-	}
-	return token
-}
+func (s *Server) issueScopedTicket(scope ticketScope) string { return s.tickets.issue(scope) }
 
 func (s *Server) consumeTicket(token string) bool {
-	_, ok := s.consumeScopedTicket(token)
+	_, ok := s.tickets.redeem(token)
 	return ok
 }
 
 func (s *Server) consumeScopedTicket(token string) (ticketScope, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	expires, ok := s.tickets[token]
-	scope := s.ticketScopes[token]
-	delete(s.tickets, token)
-	delete(s.ticketScopes, token)
-	if !ok || !time.Now().Before(expires) {
-		return ticketPlain, false
-	}
-	return scope, true
+	return s.tickets.redeem(token)
 }
