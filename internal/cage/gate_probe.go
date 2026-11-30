@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/miekg/dns"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/usererror"
 )
 
 //go:embed browser-check.html
@@ -77,7 +77,7 @@ const exitProbeReachabilityURL = "https://www.gstatic.com/generate_204"
 // cannot reach IPv4 destinations ends each request the same way as a
 // handshake problem, with an EOF, so the advice for an EOF names that
 // requirement beside the handshake and node causes instead of picking one.
-const exitProbeIPv4Hint = "出口检测只接受公网 IPv4，节点出口只能访问 IPv6 地址时也会这样中断，可先向代理服务商确认节点提供 IPv4 出口"
+const exitProbeIPv4Hint = "出口检测只接受公网 IPv4，节点出口只能访问 IPv6 地址时也可能这样中断，可先向代理服务商确认节点提供 IPv4 出口"
 
 const (
 	// exitProbeRequestTimeout bounds each individual echo service attempt.

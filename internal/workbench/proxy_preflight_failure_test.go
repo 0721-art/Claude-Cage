@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 func TestSetupPreflightFailureDoesNotGuessAtAKnownStep(t *testing.T) {
