@@ -3530,5 +3530,8 @@
   "当前主机名为 {0}。": "Magaca martida loo yahay hadda waa {0}.",
   "正在安全关闭 Chromium": "Chromium si ammaan ah ayaa loo xirayaa",
   "正在重启 Cage 环境": "Deegaanka Cage dib ayaa loo bilaabayaa",
-  "正在恢复原主机名配置": "Dejintii hore ee magaca martida loo yahay ayaa la soo celinayaa"
+  "正在恢复原主机名配置": "Dejintii hore ee magaca martida loo yahay ayaa la soo celinayaa",
+  "IP 属性": "Astaamaha IP-ga",
+  "数据中心": "Xarunta xogta",
+  "住宅代理": "Wakiilka shabakadda guryaha"
 }

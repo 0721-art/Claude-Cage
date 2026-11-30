@@ -3530,5 +3530,8 @@
   "当前主机名为 {0}。": "Le nom d’hôte actuel est {0}.",
   "正在安全关闭 Chromium": "Fermeture sécurisée de Chromium",
   "正在重启 Cage 环境": "Redémarrage de l’environnement Cage",
-  "正在恢复原主机名配置": "Restauration de la configuration précédente du nom d’hôte"
+  "正在恢复原主机名配置": "Restauration de la configuration précédente du nom d’hôte",
+  "IP 属性": "Attributs de l’adresse IP",
+  "数据中心": "Centre de données",
+  "住宅代理": "Proxy résidentiel"
 }
