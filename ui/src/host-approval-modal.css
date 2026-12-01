@@ -301,24 +301,12 @@
   font-size: 0.8571rem;
 }
 .host-approval-always {
-  color: var(--muted);
-  border-color: transparent;
-  background: transparent;
-  padding-inline: 10px;
-}
-.host-approval-always:hover:not(:disabled) {
-  color: var(--strong);
-  background: var(--hover);
-  border-color: var(--line);
+  font-weight: 500;
 }
 
 @media (max-width: 520px) {
   .host-approval-footer {
     flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  .host-approval-footer-left {
-    width: 100%;
-    justify-content: flex-start;
+    justify-content: space-between;
   }
 }

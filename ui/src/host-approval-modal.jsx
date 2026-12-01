@@ -275,6 +275,16 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
 
         <footer className="host-approval-footer">
           <div className="host-approval-footer-left">
+            <button
+              ref={denyRef}
+              type="button"
+              disabled={submitting}
+              onClick={() => onRespond("deny")}
+            >
+              {tr("拒绝")}
+            </button>
+          </div>
+          <div className="host-approval-footer-right">
             {!item.force_ask && (
               <button
                 type="button"
@@ -286,16 +296,6 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
                 {tr("始终允许")}
               </button>
             )}
-          </div>
-          <div className="host-approval-footer-right">
-            <button
-              ref={denyRef}
-              type="button"
-              disabled={submitting}
-              onClick={() => onRespond("deny")}
-            >
-              {tr("拒绝")}
-            </button>
             <button
               type="button"
               className="primary"
