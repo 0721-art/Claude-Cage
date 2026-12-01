@@ -62,7 +62,7 @@ Windows Hypervisor Platform 已启用时，QEMU 仍可能因嵌套虚拟化初�
 
 当前开发构建在升级或强制结束后会自动检查旧连接记录及控制锁。旧锁空闲时修复其所有者和私有权限，再由新后台重建连接记录；真实后台持有的锁继续阻止接管。权限无法迁移时显示具体原因。请保留个人配置目录，不要通过删除账户或虚拟磁盘解决连接问题。点右上角 × 隐藏窗口并保留托盘，结束应用请使用“退出 Cage”；运行中的环境可选择保留运行或停止后退出。
 
-Cage 支持含中文的安装目录。启动时优先读取随附 QEMU 的 UEFI 固件，无需在用户目录另存副本。在默认虚拟 CPU 配置下，Cage 会向 Windows 虚拟机监控程序平台查询可用指令；Claude Code 需要虚拟 CPU 提供 SSE4.2。自行指定了虚拟 CPU 型号的环境仍沿用该设置。
+Cage 支持含中文的安装目录。启动时优先读取随附 QEMU 的 UEFI 固件，无需在用户目录另存副本。在默认虚拟 CPU 配置下，Cage 会向 Windows 虚拟机监控程序平台查询并透传可用的 SSE4.2、POPCNT、AES 与 PCLMULQDQ 等指令（供 Claude Code、Antigravity 等环境内程序使用）。自行指定了虚拟 CPU 型号的环境仍沿用该设置。
 
 - 提示虚拟化不可用：检查 BIOS/UEFI 的虚拟化开关及 Windows 虚拟机监控程序平台，重启后再试。远程或嵌套虚拟机还需要外层宿主允许嵌套虚拟化。
 - 功能已启用但提示虚拟机监控程序没有运行：Cage 会读取 Windows 为本次启动记录的 `hypervisorlaunchtype`。显示为 Off 时，启动项禁止了虚拟机监控程序，启用 Windows 功能不会改变这一设置；显示“未能检查”时，可在管理员终端运行只读命令 `bcdedit /enum`，查看当前启动项中的 `hypervisorlaunchtype`。值为 Off 时由管理员运行 `bcdedit /set hypervisorlaunchtype auto`，重启电脑后再在 Cage 中重新检测；修改只在下次启动后生效，重启前检测结果不会变化。Cage 不会修改启动设置。
