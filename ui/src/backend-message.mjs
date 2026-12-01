@@ -60,6 +60,8 @@ export const backendMessageKeys = [
   // Manual update notices returned by the desktop launcher.
   "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。",
   "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。",
+  // Windows app update stopped by a PowerShell language-mode policy.
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。",
   // Isolation report check titles.
   "环境外出站约束",
   "终端检测通道",

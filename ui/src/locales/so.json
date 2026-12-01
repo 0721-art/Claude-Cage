@@ -3558,6 +3558,7 @@
   "地区语言建议": "Talo luqadeed oo ku salaysan gobolka",
   "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。": "Nooca Linux waxa lagu cusboonaysiiyaa xirmada nidaamka. Kaydi shaqadaada, jooji deegaanka oo xir Cage. Kadib rakib xirmada .deb ee cusub. Xogta isticmaalaha waa la haynayaa.",
   "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。": "Macmiilka fudud waxa lagu cusboonaysiiyaa xirmo gaar ah. Xir macmiilka ka hor intaadan barnaamijka beddelin. Dejimaha isku xirka waa la haynayaa, hawlaha daruurtuna way sii soconayaan.",
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Siyaasadda WDAC ama AppLocker ee nidaamku waxay Windows PowerShell ku xaddidday habka luqadda xaddidan (ConstrainedLanguage), sidaas darteed cusboonaysiinta lama rakibi karo. Abka hadda jira waa la hayaa. Fadlan ka codso maamulaha qalabka inuu beddelo siyaasadda, kadibna isku day mar kale.",
   "{0} Token": "{0} token",
   "不发送通知": "Ha dirin ogeysiis",
   "客机公网 UDP、IPv6、ICMP：阻断": "Taraafikada dadweynaha ee UDP, IPv6 iyo ICMP ee ka timaadda nidaamka martida waa la xannibay",
