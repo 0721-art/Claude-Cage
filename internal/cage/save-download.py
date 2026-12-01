@@ -8,6 +8,18 @@ import re
 import secrets
 import stat
 import sys
+import zipfile
+
+_SNIFF_LIMIT = 8192
+_MAX_ZIP_ENTRIES = 10000
+_EXTENSION_PATTERN = re.compile(r'^\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,16}$')
+_BMP_DIB_SIZES = frozenset((12, 40, 52, 56, 108, 124))
+_ODF_MIMETYPES = {
+    b'application/epub+zip': '.epub',
+    b'application/vnd.oasis.opendocument.text': '.odt',
+    b'application/vnd.oasis.opendocument.spreadsheet': '.ods',
+    b'application/vnd.oasis.opendocument.presentation': '.odp',
+}
 
 
 def checked_download(source_name, name):
@@ -15,6 +27,212 @@ def checked_download(source_name, name):
         raise ValueError('下载标识无效')
     if not name or name != os.path.basename(name) or name in ('.', '..') or '\0' in name:
         raise ValueError('下载文件名无效')
+
+
+def has_file_extension(name):
+    """Report whether name already ends with a plausible file extension."""
+    root, ext = os.path.splitext(name)
+    return bool(root) and bool(_EXTENSION_PATTERN.fullmatch(ext))
+
+
+def _is_svg(header):
+    if not header or b'\x00' in header:
+        return False
+    text = header.decode('utf-8-sig', errors='ignore').lstrip()
+    if not text.startswith('<'):
+        return False
+    while True:
+        text = text.lstrip()
+        if text.startswith('<?xml'):
+            end = text.find('?>')
+            if end < 0:
+                return False
+            text = text[end + 2:]
+        elif text.startswith('<!--'):
+            end = text.find('-->')
+            if end < 0:
+                return False
+            text = text[end + 3:]
+        elif text[:9].lower() == '<!doctype':
+            end = text.find('>')
+            if end < 0 or 'svg' not in text[:end].lower():
+                return False
+            text = text[end + 1:]
+        else:
+            break
+    return bool(re.match(r'^<svg(?:\s|>|/)', text, re.IGNORECASE))
+
+
+def _sniff_ftyp(header):
+    if len(header) < 12 or header[4:8] != b'ftyp':
+        return ''
+    box_size = int.from_bytes(header[0:4], 'big')
+    if box_size < 12:
+        return ''
+    limit = min(len(header), box_size, 128)
+    brands = [header[8:12]]
+    for offset in range(16, limit - 3, 4):
+        brands.append(header[offset:offset + 4])
+    for brand in brands:
+        if brand in (b'avif', b'avis'):
+            return '.avif'
+        if brand in (b'heic', b'heix', b'hevc', b'hevx'):
+            return '.heic'
+    if brands[0] in (b'mif1', b'msf1'):
+        return '.heic'
+    if brands[0] in (b'M4A ', b'M4B '):
+        return '.m4a'
+    if brands[0] == b'qt  ':
+        return '.mov'
+    for brand in brands:
+        if brand in (b'isom', b'iso2', b'mp41', b'mp42', b'avc1', b'dash', b'M4V '):
+            return '.mp4'
+    return ''
+
+
+def _sniff_zip_extension(directory_fd, filename):
+    """Distinguish OOXML / EPUB / ODF containers from plain ZIP without decompression."""
+    if directory_fd is None or not filename:
+        return '.zip'
+    fd = None
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
+        with os.fdopen(fd, 'rb') as stream:
+            fd = None
+            with zipfile.ZipFile(stream, 'r') as archive:
+                infos = archive.infolist()
+                if len(infos) > _MAX_ZIP_ENTRIES:
+                    return '.zip'
+                names = {info.filename for info in infos}
+                if 'mimetype' in names:
+                    mime_info = archive.getinfo('mimetype')
+                    if mime_info.compress_type == zipfile.ZIP_STORED and mime_info.file_size <= 128:
+                        raw_mime = archive.read(mime_info).strip()
+                        if raw_mime in _ODF_MIMETYPES:
+                            return _ODF_MIMETYPES[raw_mime]
+                if '[Content_Types].xml' in names:
+                    if any(entry.startswith('word/') for entry in names):
+                        return '.docx'
+                    if any(entry.startswith('xl/') for entry in names):
+                        return '.xlsx'
+                    if any(entry.startswith('ppt/') for entry in names):
+                        return '.pptx'
+    except Exception:
+        return '.zip'
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return '.zip'
+
+
+def sniff_extension(header, directory_fd=None, filename=None):
+    """Infer a safe, unambiguous data/media/document extension from file bytes.
+
+    Never infers executable, script, or HTML extensions so sniffing cannot turn
+    an extensionless download into an auto-executed or browser-rendered payload.
+    """
+    if not header:
+        return ''
+    # Images
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
+        return '.png'
+    if header.startswith(b'\xff\xd8\xff'):
+        return '.jpg'
+    if header.startswith((b'GIF87a', b'GIF89a')):
+        return '.gif'
+    if len(header) >= 12 and header[:4] == b'RIFF':
+        fourcc = header[8:12]
+        if fourcc == b'WEBP':
+            return '.webp'
+        if fourcc == b'WAVE':
+            return '.wav'
+        if fourcc == b'AVI ':
+            return '.avi'
+    if header.startswith(b'BM') and len(header) >= 18 and int.from_bytes(header[14:18], 'little') in _BMP_DIB_SIZES:
+        return '.bmp'
+    if header.startswith((b'II*\x00', b'MM\x00*')):
+        return '.tiff'
+    if header.startswith(b'\x00\x00\x01\x00') and len(header) >= 6 and int.from_bytes(header[4:6], 'little') >= 1:
+        return '.ico'
+    ftyp_ext = _sniff_ftyp(header)
+    if ftyp_ext:
+        return ftyp_ext
+    # Documents
+    if header.startswith(b'%PDF-'):
+        return '.pdf'
+    if header.startswith(b'{\\rtf'):
+        return '.rtf'
+    if header.startswith(b'PK\x03\x04'):
+        return _sniff_zip_extension(directory_fd, filename)
+    # Audio / Video
+    if header.startswith(b'MThd\x00\x00\x00\x06'):
+        return '.mid'
+    if header.startswith(b'fLaC'):
+        return '.flac'
+    if header.startswith(b'OggS'):
+        return '.ogg'
+    if header.startswith(b'ID3'):
+        return '.mp3'
+    if header.startswith(b'\x1a\x45\xdf\xa3'):
+        probe = header[:64].lower()
+        if b'webm' in probe:
+            return '.webm'
+        if b'matroska' in probe:
+            return '.mkv'
+    # Archives / Compressed
+    if header.startswith(b'\x1f\x8b\x08'):
+        return '.gz'
+    if (header.startswith(b'BZh') and len(header) >= 10
+            and header[3:4] in b'123456789' and header[4:10] == b'\x31\x41\x59\x26\x53\x59'):
+        return '.bz2'
+    if header.startswith(b'\xfd7zXZ\x00'):
+        return '.xz'
+    if header.startswith(b'\x28\xb5\x2f\xfd'):
+        return '.zst'
+    if header.startswith(b'7z\xbc\xaf\x27\x1c'):
+        return '.7z'
+    if header.startswith((b'Rar!\x1a\x07\x00', b'Rar!\x1a\x07\x01\x00')):
+        return '.rar'
+    if len(header) >= 263 and header[257:263] in (b'ustar\x00', b'ustar '):
+        return '.tar'
+    # Structured data / Fonts
+    if header.startswith(b'SQLite format 3\x00'):
+        return '.sqlite'
+    if header.startswith(b'PAR1') and len(header) >= 12:
+        return '.parquet'
+    if header.startswith(b'wOF2'):
+        return '.woff2'
+    if header.startswith(b'wOFF'):
+        return '.woff'
+    if _is_svg(header):
+        return '.svg'
+    return ''
+
+
+def append_extension(name, ext):
+    if not ext:
+        return name
+    stem = name.rstrip('.')
+    if not stem:
+        return name
+    # Leave room for up to " (999)" (6 bytes) deduplication within the 255-byte
+    # filename limit on ext4/APFS/NTFS.
+    max_stem_bytes = 249 - len(ext.encode('utf-8'))
+    if max_stem_bytes <= 0:
+        return name
+    encoded = stem.encode('utf-8')
+    if len(encoded) > max_stem_bytes:
+        stem = encoded[:max_stem_bytes].decode('utf-8', errors='ignore').rstrip('.')
+        if not stem:
+            return name
+    return stem + ext
+
+
+def resolve_download_name(name, header, directory_fd=None, filename=None):
+    if has_file_extension(name):
+        return name
+    ext = sniff_extension(header, directory_fd, filename)
+    return append_extension(name, ext) if ext else name
 
 
 def copy_to_workspace(source, size, workspace, name):
@@ -30,12 +248,15 @@ def copy_to_workspace(source, size, workspace, name):
             pass
         destination = os.open('Downloads', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=destination)
+        header = bytearray()
         with os.fdopen(output, 'wb') as dst:
             remaining = size
             while remaining:
                 chunk = os.read(source, min(remaining, 1024 * 1024))
                 if not chunk:
                     raise OSError(errno.EIO, '下载源文件在保存过程中发生变化')
+                if len(header) < _SNIFF_LIMIT:
+                    header.extend(chunk[:_SNIFF_LIMIT - len(header)])
                 dst.write(chunk)
                 remaining -= len(chunk)
             dst.flush()
@@ -43,9 +264,10 @@ def copy_to_workspace(source, size, workspace, name):
                 raise OSError(errno.EIO, '下载源文件在保存过程中发生变化')
             os.fchmod(dst.fileno(), 0o644)
             os.fsync(dst.fileno())
-            root, extension = os.path.splitext(name)
+            final_name = resolve_download_name(name, bytes(header), destination, temporary)
+            root, extension = os.path.splitext(final_name)
             for number in range(1000):
-                candidate = name if number == 0 else f'{root} ({number}){extension}'
+                candidate = final_name if number == 0 else f'{root} ({number}){extension}'
                 try:
                     # The complete file is published without replacing any entry.
                     os.link(temporary, candidate, src_dir_fd=destination, dst_dir_fd=destination, follow_symlinks=False)

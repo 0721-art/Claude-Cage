@@ -154,3 +154,21 @@ test("recoverable failed download capacity rejects new downloads without discard
     assert.equal(reopened.sourceFile(id), join(f.directory, "Downloads", id));
   }
 });
+
+test("extension inferred by save helper updates record name for UI and Save As", async t => {
+  const f = fixture(t, async (_id, name) => ({
+    ok: true,
+    name: `${name}.png`,
+    path: `/workspace/Downloads/${name}.png`,
+    bytes: 42,
+  }));
+  const id = f.begin("Gemini_Generated_Image_pmgu7f");
+  await completed(f.manager, id);
+  const saved = f.manager.snapshot().find(r => r.id === id);
+  assert.equal(saved.state, "saved");
+  assert.equal(saved.name, "Gemini_Generated_Image_pmgu7f.png");
+  assert.equal(saved.path, "/workspace/Downloads/Gemini_Generated_Image_pmgu7f.png");
+
+  const reopened = new DownloadManager(f.options);
+  assert.equal(reopened.snapshot().find(r => r.id === id).name, "Gemini_Generated_Image_pmgu7f.png");
+});
