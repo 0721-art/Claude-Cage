@@ -11,6 +11,7 @@ import { useAppearance } from "./appearance";
 import { terminalTheme, systemCodeFont } from "./appearance-state.mjs";
 import { Terminal } from "../.generated/xterm.mjs";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { signInHistoryHint } from "./backend-message.mjs";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link.mjs";
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
@@ -424,7 +425,14 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       write(data, historical, done) {
         replayingHistory.current = historical;
         terminal.options.disableStdin = historical || paused.current;
-        terminal.write(data, () => {
+        let output = data;
+        if (historical && (session.terminalKind || session.kind) === "claude-login") {
+          const history = new TextDecoder().decode(data);
+          if (history.trimEnd() === signInHistoryHint) {
+            output = tr(signInHistoryHint) + history.slice(signInHistoryHint.length);
+          }
+        }
+        terminal.write(output, () => {
           if (disposed) return;
           replayingHistory.current = false;
           terminal.options.disableStdin = paused.current;
