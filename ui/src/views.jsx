@@ -1,4 +1,4 @@
-import { isMac, terminalModifier } from "./platform.mjs";
+import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
 import { terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
@@ -11,6 +11,7 @@ import { useAppearance } from "./appearance";
 import { terminalTheme, systemCodeFont } from "./appearance-state.mjs";
 import { Terminal } from "../.generated/xterm.mjs";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { signInHistoryHint } from "./backend-message.mjs";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link.mjs";
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
@@ -424,7 +425,14 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
       write(data, historical, done) {
         replayingHistory.current = historical;
         terminal.options.disableStdin = historical || paused.current;
-        terminal.write(data, () => {
+        let output = data;
+        if (historical && (session.terminalKind || session.kind) === "claude-login") {
+          const history = new TextDecoder().decode(data);
+          if (history.trimEnd() === signInHistoryHint) {
+            output = tr(signInHistoryHint) + history.slice(signInHistoryHint.length);
+          }
+        }
+        terminal.write(output, () => {
           if (disposed) return;
           replayingHistory.current = false;
           terminal.options.disableStdin = paused.current;
@@ -608,22 +616,23 @@ function OpenedTerminalView({ session, visible, focused = true, onStatus, onCont
         return false;
       }
       if (event.type !== "keydown") return true;
+      const key = shortcutKey(event);
       const claudeImagePaste = ((session.terminalKind || session.kind) === "claude" || session.cli_session_id) &&
-        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v";
+        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "v";
       if (claudeImagePaste && nativeAvailable()) {
         event.preventDefault();
         receive(readClipboardContent());
         return false;
       }
       if (!terminalModifier(event)) return true;
-      const key = event.key.toLowerCase();
       if (key === "c") {
         event.preventDefault();
         copySelection();
         return false;
       }
       if (key === "v") {
-        if (!nativeAvailable()) return true;
+        // Native paste events may be absent when the shortcut key is non-Latin.
+        if (!nativeAvailable() && event.key.toLowerCase() === "v") return true;
         event.preventDefault();
         receive(readClipboardContent());
         return false;

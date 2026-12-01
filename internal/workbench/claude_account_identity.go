@@ -76,6 +76,9 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 		return empty, errors.New("尚未确认 Claude 账号身份")
 	}
 	dest := list.bySubject(subject)
+	if dest != nil && dest.BrowserProfile && dest.CodeUnlinked && guest != dest.guestID() {
+		return empty, errors.New("请在此账号浏览器中授权 Code，以保留独立登录资料")
+	}
 	if guest == "default" {
 		if err := s.archiveDefaultIfAvailable(ctx, list, reading, now, true); err != nil {
 			return empty, err
@@ -89,8 +92,14 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 	} else {
 		for i := range list.Accounts {
 			owner := &list.Accounts[i]
-			if owner.Source != "managed" || owner.guestID() != guest || owner == dest {
+			if owner.Source != "managed" || owner.guestID() != guest {
 				continue
+			}
+			if owner == dest {
+				continue
+			}
+			if owner.BrowserProfile && (owner.Email != "" || dest != nil) {
+				return empty, errAccountBrowserIdentity
 			}
 			if owner.Email == "" && dest == nil {
 				dest = owner
@@ -151,7 +160,7 @@ func (list *claudeAccountList) observeDefault(reading claudeGuestSnapshot, now t
 		a := list.bySubject(subject)
 		if a == nil {
 			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default"})
-		} else if a.CodeUnlinked {
+		} else if a.CodeUnlinked && !a.BrowserProfile {
 			a.Source, a.ProfileID, a.CodeUnlinked = "default", "", false
 		}
 	}
@@ -173,7 +182,7 @@ func (s *Server) archiveDefaultIfAvailable(ctx context.Context, list *claudeAcco
 	subject := reading.subject()
 	dismissed := subject != "" && slices.Contains(list.DismissedDefaults, subject)
 	previous := list.bySubject(subject)
-	archive := subject != "" && !dismissed && (previous == nil || previous.CodeUnlinked || retry && previous.Source == "default")
+	archive := subject != "" && !dismissed && (previous == nil || previous.CodeUnlinked && !previous.BrowserProfile || retry && previous.Source == "default")
 	if err := list.observeDefault(reading, now); err != nil {
 		return err
 	}

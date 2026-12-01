@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Download, Monitor, PanelLeftOpen, RefreshCw, Trash2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
+import { localizeBackendMessage } from "./backend-message.mjs";
 import { DesktopPane } from "./account-desktops";
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
@@ -199,7 +200,7 @@ export function PluginDesktopApp({ plugin, app, titleId, sidebarCollapsed = fals
       {progressMessage && (
         <div className="desktop-progress" role="status">
           <RefreshCw size={16} className="spin" />
-          {progressMessage}
+          {localizeBackendMessage(progressMessage, tr)}
           {progressHasDetails && onDetails && <button className="text-button" onClick={onDetails}>{tr("查看进度")}</button>}
         </div>
       )}

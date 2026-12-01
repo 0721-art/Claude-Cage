@@ -581,8 +581,12 @@ if ($Operation -eq 'prepare') {
             # live outside the installation. Recovery never traverses or moves it.
             $diagnosticStep = 'archiving_verified_receipt'
             $archive = Join-Path $parent ($recordName + '.' + [guid]::NewGuid().ToString('N') + '.bak')
-            $output = [IO.File]::Open($archive, 'CreateNew', 'Write', 'None')
-            try { $stream.Position = 0; $stream.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+            $temporary = $archive + '.tmp'
+            $output = [IO.File]::Open($temporary, 'CreateNew', 'Write', 'None')
+            try {
+                try { $stream.Position = 0; $stream.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+                [IO.File]::Move($temporary, $archive)
+            } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
             [CageVerifiedFile]::Delete($stream)
         } else {
             Write-Output ("已核对原安装的 {0} 个文件。可将回执改名留档后重试升级。" -f $count)

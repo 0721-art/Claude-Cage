@@ -338,9 +338,11 @@ internal static class UpdateInstaller
             using var abort = deadline.Token.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
             var outputText = Backend.ReadLimited(process.StandardOutput, 65536, deadline.Token);
             var errorText = Backend.ReadLimited(process.StandardError, 65536, deadline.Token);
-            await process.WaitForExitAsync(deadline.Token);
+            // Cancellation kills the helper. Keep the transaction locks until it exits.
+            await process.WaitForExitAsync();
             await outputText;
             var error = await errorText;
+            deadline.Token.ThrowIfCancellationRequested();
             if (process.ExitCode != 0) throw new IOException("安装文件保留未完成：" + error.Trim());
         }
         finally

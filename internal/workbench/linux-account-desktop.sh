@@ -5,6 +5,8 @@ umask 077
 id=$1
 code=$2
 scope=$3
+profile=${4:-legacy}
+action=${5:-start}
 if [[ $id == default && $scope == delete ]]; then
   state=$(systemctl show --property=ActiveState --value cage-claude-desktop.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then
@@ -52,8 +54,17 @@ if [[ $scope == stop ]]; then
   fi
   exit 0
 fi
-if systemctl is-active --quiet "$unit.service"; then exit 0; fi
-test -x /usr/bin/claude-desktop
+if [[ $action != browser ]]; then
+  test -x /usr/bin/claude-desktop
+else
+  [[ $profile == persistent ]]
+fi
+if systemctl is-active --quiet "$unit.service"; then
+  if [[ $action != start || ! -f "$runtime/browser-only" ]]; then exit 0; fi
+  # Switch from the standalone browser to Desktop. Both use the existing
+  # Chromium directory and the same network scope.
+  sudo systemctl stop "$unit.service"
+fi
 sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
 # The controller creates node namespaces. Older administrator-managed
 # namespaces keep their Desktop-only binding until the account is changed.
@@ -64,7 +75,12 @@ if [[ $scope == dedicated || $scope == node-* ]]; then
   test -e "/run/netns/$namespace" || { echo '专属网络尚未就绪'; exit 1; }
   props+=("--property=NetworkNamespacePath=/run/netns/$namespace")
   [[ -s /etc/netns/$namespace/resolv.conf ]] || { echo '专属网络尚未就绪'; exit 1; }
-  props+=("--property=BindReadOnlyPaths=/etc/netns/$namespace/resolv.conf:/etc/resolv.conf"
+  bindings="/etc/netns/$namespace/resolv.conf:/etc/resolv.conf"
+  if [[ $scope == node-* ]]; then
+    [[ -s /etc/netns/$namespace/nsswitch.conf ]] || { echo '专属网络尚未就绪'; exit 1; }
+    bindings+=" /etc/netns/$namespace/nsswitch.conf:/etc/nsswitch.conf"
+  fi
+  props+=("--property=BindReadOnlyPaths=$bindings"
           "--property=InaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket")
 elif [[ $scope != shared ]]; then exit 2; fi
 if [[ "${CAGE_ACCOUNT_TZ:-}" =~ ^[A-Za-z0-9_/+.-]{1,64}$ && "${CAGE_ACCOUNT_TZ}" != *..* ]]; then
@@ -80,6 +96,8 @@ set -euo pipefail
 umask 077
 base=$1
 code=$2
+profile=${3:-legacy}
+action=${4:-start}
 if [[ $code == default ]]; then
   config="$base/code"
 else
@@ -278,6 +296,28 @@ fi
 notify=$NOTIFY_SOCKET
 unset NOTIFY_SOCKET
 cd "$HOME"
+if [[ $profile == persistent ]]; then
+  touch "$XDG_RUNTIME_DIR/account-browser"
+  if [[ $action == browser ]]; then touch "$XDG_RUNTIME_DIR/browser-only"; fi
+  /usr/bin/python3 -I /usr/local/lib/desktop-auth-browser.py --serve "$action" &
+  browser_pid=$!
+  if [[ $action == start ]]; then
+    # Keep this display and its session bus alive until Chromium has flushed
+    # the profile, including when the user closes Desktop's own window.
+    finish_browser() {
+      kill -TERM "$browser_pid" 2>/dev/null || :
+      wait "$browser_pid" || :
+    }
+    trap finish_browser EXIT
+  fi
+  printf '%s\n' "$browser_pid" > "$XDG_RUNTIME_DIR/account-browser-pid"
+  for _ in {1..100}; do
+    kill -0 "$browser_pid"
+    if [[ -S "$XDG_RUNTIME_DIR/account-browser.sock" ]]; then break; fi
+    sleep .05
+  done
+  test -S "$XDG_RUNTIME_DIR/account-browser.sock"
+fi
 # Desktop emits the active identity from its native account provider after
 # the renderer confirms the login. Keep the filtered stream in the unit's
 # private, ephemeral runtime directory; no callback or cookie is inspected.
@@ -289,8 +329,12 @@ if [[ -n "${desktop_lang:-}" ]]; then lang_args=("--lang=${desktop_lang}"); fi
 # would otherwise see. It is installed with the environment.
 client_runtime=()
 if [[ -r /usr/local/bin/client_runtime.py ]]; then client_runtime=(/usr/bin/python3 -I /usr/local/bin/client_runtime.py); fi
-DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
-app=$!
+if [[ $action == browser ]]; then
+  app=$browser_pid
+else
+  DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' ${input_session[@]+"${input_session[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop "--user-data-dir=$base/data" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
+  app=$!
+fi
 printf '%s\n' "$app" > "$XDG_RUNTIME_DIR/app-pid"
 for _ in {1..250}; do
   if ! kill -0 "$app" 2>/dev/null; then
@@ -329,7 +373,7 @@ sudo systemd-run --quiet --no-block --collect --unit="$unit" --service-type=noti
   --property=NotifyAccess=all --property=TimeoutStartSec=45 --property=TimeoutStopSec=8 \
   --property="ExecStop=/bin/bash /usr/local/lib/desktop-finish.sh $runtime $unit.service" \
   --property=KillMode=control-group --property=PrivateTmp=yes ${props[@]+"${props[@]}"} \
-  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code"
+  /usr/bin/dbus-run-session -- /bin/bash "$program" "$base" "$code" "$profile" "$action"
 ok=
 trap 'if [[ -z "$ok" ]]; then sudo systemctl stop "$unit.service" >/dev/null 2>&1 || :; fi; rm -f -- "$program"' EXIT
 for _ in {1..160}; do test -p "$runtime/unlock" && break; sleep .1; done
