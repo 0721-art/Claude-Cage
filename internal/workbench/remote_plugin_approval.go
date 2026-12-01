@@ -39,6 +39,7 @@ type remoteApprovalPrompt struct {
 	Command   string `json:"command,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	FromView  bool   `json:"from_view,omitempty"`
+	ForceAsk  bool   `json:"force_ask,omitempty"`
 }
 
 type approvalFrame struct {
@@ -398,9 +399,39 @@ func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title,
 		"\n\n插件将在远程主机上运行。「始终允许」会记住远程主机上对该插件的授权，以后不再询问；可在插件页随时撤销。"
 }
 
+func remoteApprovalUIRequest(hostName string, p remoteApprovalPrompt) uiApprovalRequest {
+	label := strings.TrimSpace(hostName)
+	if label == "" {
+		label = "远程主机"
+	}
+	req := uiApprovalRequest{
+		Kind:      p.Kind,
+		Target:    "remote",
+		HostName:  label,
+		Plugin:    p.Plugin,
+		Tool:      p.Tool,
+		Project:   p.Project,
+		Dir:       p.Dir,
+		Shell:     p.Shell,
+		Command:   p.Command,
+		Arguments: p.Arguments,
+		FromView:  p.FromView,
+		ForceAsk:  p.ForceAsk,
+	}
+	if p.Kind == "command" {
+		req.ProjectName = approvalProjectName(p.Project)
+		req.Permissions = []string{"commands"}
+	}
+	return req
+}
+
 // runRemoteApprovalClient attaches to a remote server's approval channel and
-// displays native confirmation dialogs on this desktop computer until ctx ends.
+// displays confirmation dialogs on this desktop computer until ctx ends.
 func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool)) {
+	runRemoteApprovalClientWithUI(ctx, session, hostName, ask, nil)
+}
+
+func runRemoteApprovalClientWithUI(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool), uiAsk func(context.Context, uiApprovalRequest) (desktop.Scope, bool)) {
 	if ask == nil {
 		ask = desktop.AskScope
 	}
@@ -409,7 +440,7 @@ func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, h
 		if ctx.Err() != nil || session.Context.Err() != nil {
 			return
 		}
-		err := serveRemoteApprovalOnce(ctx, session, hostName, ask)
+		err := serveRemoteApprovalOnce(ctx, session, hostName, ask, uiAsk)
 		if ctx.Err() != nil || session.Context.Err() != nil {
 			return
 		}
@@ -429,7 +460,7 @@ func runRemoteApprovalClient(ctx context.Context, session *remotehost.Session, h
 	}
 }
 
-func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool)) error {
+func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, hostName string, ask func(context.Context, string, string) (desktop.Scope, bool), uiAsk func(context.Context, uiApprovalRequest) (desktop.Scope, bool)) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopSession := context.AfterFunc(session.Context, cancel)
@@ -533,8 +564,15 @@ func serveRemoteApprovalOnce(ctx context.Context, session *remotehost.Session, h
 					_ = send(approvalFrame{Type: "answer", ID: id, Scope: "deny", Answered: false})
 					return
 				}
-				title, msg := formatRemoteApprovalDialog(hostName, prompt)
-				scope, answered := ask(askCtx, title, msg)
+				var scope desktop.Scope
+				var answered bool
+				if uiAsk != nil {
+					scope, answered = uiAsk(askCtx, remoteApprovalUIRequest(hostName, prompt))
+				}
+				if !answered {
+					title, msg := formatRemoteApprovalDialog(hostName, prompt)
+					scope, answered = ask(askCtx, title, msg)
+				}
 				_ = send(approvalFrame{Type: "answer", ID: id, Scope: formatApprovalScope(scope), Answered: answered})
 			}()
 		}

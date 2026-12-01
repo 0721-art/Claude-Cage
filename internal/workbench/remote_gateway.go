@@ -24,6 +24,7 @@ type remoteGateway struct {
 	clientShares   map[string]*clientProjectGrant
 	pluginServices *remotePluginSessionServices
 	approvalAsk    func(context.Context, string, string) (desktop.Scope, bool)
+	uiApprovalAsk  func(context.Context, uiApprovalRequest) (desktop.Scope, bool)
 	store          *remotehost.Store
 	manager        *remotehost.Manager
 	desktop        *desktopGateway
@@ -285,7 +286,7 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 	} else {
 		session, err = s.remote.manager.Acquire(requestConnection(r))
 	}
-	if remote && (r.URL.Path == "/api/projects/client-share" || r.URL.Path == "/api/host-tools/approvals/channel" || r.URL.Path == "/api/host-tools/client-bridge") {
+	if remote && (r.URL.Path == "/api/projects/client-share" || r.URL.Path == "/api/host-tools/approvals/channel" || r.URL.Path == "/api/host-tools/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") || r.URL.Path == "/api/host-tools/client-bridge") {
 		http.NotFound(w, r)
 		return true
 	}

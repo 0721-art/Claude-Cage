@@ -835,6 +835,14 @@ internal sealed class MainWindow : Form
                     result = new { delivered = true, permission = "authorized" };
                     break;
                 }
+                case "focusWindow":
+                    RestoreWindow();
+                    if (!TopMost) { TopMost = true; TopMost = false; }
+                    BringToFront();
+                    Activate();
+                    PublishFocus(true);
+                    result = true;
+                    break;
                 case "openNotificationSettings":
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:notifications") { UseShellExecute = true });
                     result = true; break;

@@ -25,6 +25,7 @@ const (
 type hostApprovals struct {
 	checkProject func(string) error
 	ask          func(ctx context.Context, title, msg string) (desktop.Scope, bool)
+	uiAsk        func(ctx context.Context, req uiApprovalRequest) (desktop.Scope, bool)
 	remoteAsk    func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
 	// grants is nil where nothing is remembered beyond this start.
 	grants *hostGrants
@@ -53,13 +54,23 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		Shell:   request.Shell,
 		Command: request.Command,
 	}
+	uiReq := uiApprovalRequest{
+		Kind:        "command",
+		Target:      "local",
+		Project:     request.Project,
+		ProjectName: approvalProjectName(request.Project),
+		Dir:         request.Dir,
+		Shell:       request.Shell,
+		Command:     request.Command,
+		Permissions: []string{"commands"},
+	}
 	if a.checkProject != nil {
 		if err := a.checkProject(request.Project); err != nil {
 			return err
 		}
 	}
-	err := a.decide(ctx, hostGrantProject+request.Project, []string{"commands"}, request.Command+request.Dir+request.Shell, len(request.Command),
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request), prompt)
+	err := a.decideWithRequest(ctx, hostGrantProject+request.Project, []string{"commands"}, request.Command+request.Dir+request.Shell, len(request.Command),
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request), prompt, uiReq, false)
 	if err == nil && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -83,14 +94,33 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		Tool:      request.Tool,
 		Arguments: request.Arguments,
 		FromView:  request.FromView,
+		ForceAsk:  forceAsk,
+	}
+	uiReq := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      request.Plugin,
+		Tool:        request.Tool,
+		Arguments:   request.Arguments,
+		Permissions: a.permissions[request.Plugin],
+		FromView:    request.FromView,
+		ForceAsk:    forceAsk,
 	}
 	footer := "\n\n插件以你的用户权限运行。「始终允许」会记住对该插件的授权，以后不再询问；可以在插件页随时撤销。"
 	if forceAsk {
 		footer = "\n\n此敏感控制操作不支持始终允许，每次执行均需由你确认。"
 	}
-	return a.decideWithOptions(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
+	return a.decideWithRequest(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
 		title,
-		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, forceAsk)
+		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, uiReq, forceAsk)
+}
+
+func approvalProjectName(project string) string {
+	name := filepath.Base(project)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return project
+	}
+	return name
 }
 
 // unshowableRequest is a request refused before anyone is asked, because the
@@ -106,6 +136,10 @@ func (a *hostApprovals) decide(ctx context.Context, key string, permissions []st
 }
 
 func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, forceAsk bool) error {
+	return a.decideWithRequest(ctx, key, permissions, shown, length, title, message, prompt, uiApprovalRequest{}, forceAsk)
+}
+
+func (a *hostApprovals) decideWithRequest(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, uiReq uiApprovalRequest, forceAsk bool) error {
 	// A request the dialog cannot show faithfully is one the user cannot
 	// judge: control and invisible format characters can hide part of it.
 	if strings.ContainsFunc(shown, func(r rune) bool {
@@ -131,6 +165,9 @@ func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permi
 	var answered bool
 	if a.remoteAsk != nil {
 		scope, answered = a.remoteAsk(ctx, prompt)
+	}
+	if !answered && a.uiAsk != nil && uiReq.Kind != "" {
+		scope, answered = a.uiAsk(ctx, uiReq)
 	}
 	if !answered && a.ask != nil {
 		scope, answered = a.ask(ctx, title, message)
