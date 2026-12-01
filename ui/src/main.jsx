@@ -351,6 +351,7 @@ function App() {
   const hostPlugins = useHostPlugins(pluginsAvailable && (pluginSidebar || managementPage === "plugins" ? true : "light"));
   const pages = pluginPages(hostPlugins);
   const openPage = pages.find(page => page.key === pluginView);
+  const pluginDesktopOpen = managementPage === "plugin-view" && openPage?.kind === "desktop-app";
   const floatingPages = floatingPluginViews
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
@@ -2122,17 +2123,15 @@ function App() {
           )}
           {managementPage && (
             <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              {!(managementPage === "plugin-view" && openPage?.kind === "desktop-app") && (
+              {!pluginDesktopOpen && (
                 <header className="chrome management-header">
                   {sidebarButton()}
                   <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
                 </header>
               )}
               <div className="management-content">
-                {managementPage === "plugin-view" && openPage?.kind === "desktop-app" ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
+                {pluginDesktopOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   titleId={managementPage + "-title"}
-                  sidebarCollapsed={sidebarCollapsed}
-                  onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
                   autoStart={!pluginDesktopStopped[openPage.key]}
                   refreshSignal={pluginDesktopSignal}
                   onRunningChange={(isRunning) => handlePluginDesktopRunning(openPage.key, isRunning)}
@@ -2182,8 +2181,6 @@ function App() {
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}
               onFallback={(text, message) => setTransfer({ text, message })}
-              sidebarCollapsed={sidebarCollapsed}
-              onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
             />}
             {!storageRecovery && desktopOpen && !accountDesktops.panes.length && <ClaudeDesktop
               uploads={desktopFiles.uploads}
@@ -2191,8 +2188,6 @@ function App() {
               status={status} visible={!settingsOpen && !managementPage} remoteRef={remote}
               onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
               onDetails={() => setDetails(true)}
-              sidebarCollapsed={sidebarCollapsed}
-              onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
               refreshSignal={defaultDesktopSignal}
               autoStart={!defaultDesktopStopped}
               onRunningChange={handleDefaultDesktopRunning}
@@ -2479,6 +2474,9 @@ function App() {
             )}
           </main>
           <footer className="status-bar">
+            {sidebarCollapsed && (pluginDesktopOpen || (!managementPage && desktopOpen && !storageRecovery)) && (
+              <span className="desktop-sidebar-reveal" title={tr("展开侧栏")}>{sidebarButton()}</span>
+            )}
             {sidebarCollapsed && <AppUpdateButton updates={appUpdates} />}
             <button onClick={() => setSafetyOpen(true)} title={tr("网络与隔离检查")}>
               <EnvironmentShield

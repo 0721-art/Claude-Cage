@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Monitor,
   Columns2,
-  PanelLeftOpen,
   Pencil,
   Power,
   Plus,
@@ -851,8 +850,6 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     onProjectOpened,
     onStatus,
     onFallback,
-    sidebarCollapsed,
-    onExpand,
     proxySources = [],
     authorizeAccount,
     enrollmentID,
@@ -895,18 +892,6 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
   return (
     <div className="account-desktop-panes">
-      {sidebarCollapsed && (
-        <div className="desktop-sidebar-reveal">
-          <button
-            className="icon-button"
-            aria-label={tr("展开侧栏")}
-            title={tr("展开侧栏")}
-            onClick={onExpand}
-          >
-            <PanelLeftOpen size={15} />
-          </button>
-        </div>
-      )}
       {!nativeAvailable() && <BrowserUploads requests={paneUploads} onStatus={onStatus} />}
       {directoryRequest && status && (
         <ProjectDialog
