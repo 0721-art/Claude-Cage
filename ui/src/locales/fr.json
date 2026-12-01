@@ -3596,5 +3596,7 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Impossible d’ouvrir le navigateur du compte. Vérifiez Chromium et la sortie du compte.",
   "账号浏览器未能打开页面，请确认配置已打开。": "Le navigateur du compte n’a pas pu ouvrir la page. Vérifiez que le profil est ouvert.",
   "请先关闭账号浏览器和 Desktop。": "Fermez d’abord le navigateur du compte et Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "L’identité de connexion ne correspond pas au profil du navigateur. Autorisez de nouveau avec le compte correspondant."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "L’identité de connexion ne correspond pas au profil du navigateur. Autorisez de nouveau avec le compte correspondant.",
+  "环境目录已不存在": "Le dossier de l'environnement n'existe plus",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La session sur cet ordinateur est toujours ouverte. Choisissez un dossier local qui existe encore : Cage y recréera l'environnement. Les anciennes données d'environnement ne peuvent pas être récupérées."
 }

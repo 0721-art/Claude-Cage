@@ -3596,5 +3596,7 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "Biraawsarka akoonka lama furi karin. Hubi Chromium iyo marinka bixitaanka akoonka.",
   "账号浏览器未能打开页面，请确认配置已打开。": "Biraawsarka akoonku bogga ma furi karin. Hubi in astaanta biraawsarku furan tahay.",
   "请先关闭账号浏览器和 Desktop。": "Marka hore xidh biraawsarka akoonka iyo Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon.",
+  "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo."
 }

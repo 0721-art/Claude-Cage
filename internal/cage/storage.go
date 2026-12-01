@@ -206,6 +206,9 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 		target, te := paths.Resolve(filepath.Join(r.Directory, "state"))
 		marker, me := os.ReadFile(filepath.Join(r.Directory, storageMarker))
 		if err != nil || te != nil || me != nil || string(marker) != r.ID || !sameStoragePath(real, target) {
+			// An existing directory, including one that only holds empty
+			// folders, is not deleted here. #863 reports that case separately
+			// so a directory that still contains a file stays unavailable.
 			if storageDeleted(anchor, r.Directory) {
 				loc.Missing = true
 				return loc, fmt.Errorf("%w：%s。如果它位于外接磁盘，请连接磁盘后重新打开设置；否则请选择新的存储位置，Cage 会在那里重新创建环境，原环境数据无法恢复。", ErrStorageMissing, r.Directory)
@@ -273,6 +276,14 @@ func storageDeleted(anchor, directory string) bool {
 	if !removedPathWithExistingParent(directory) {
 		return false
 	}
+	return storageAnchorDetached(anchor)
+}
+
+// storageAnchorDetached reports an anchor that is only a link, or absent, so
+// no environment data lives behind it. Windows directory junctions are
+// reparse points: Readlink can fail while Lstat still reports the link, which
+// previously looked like a real directory and blocked choosing a replacement.
+func storageAnchorDetached(anchor string) bool {
 	info, err := os.Lstat(anchor)
 	if errors.Is(err, os.ErrNotExist) {
 		return true
@@ -280,9 +291,6 @@ func storageDeleted(anchor, directory string) bool {
 	if err != nil {
 		return false
 	}
-	// Windows directory junctions are reparse points. Readlink can fail while
-	// Lstat still reports the link, which previously looked like a real
-	// directory and blocked choosing a replacement.
 	if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 		return true
 	}
