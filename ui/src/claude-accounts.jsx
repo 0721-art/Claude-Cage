@@ -429,7 +429,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
         </dl>
         <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />
         {desktopNetwork && <label className="claude-config-field"><span>{tr("账号出口")}</span>
-          <InlineSelect inline aria-label={displayName + " " + tr("的代理节点")}
+          <InlineSelect aria-label={displayName + " " + tr("的代理节点")}
             value={profile.proxy_node_id || (profile.desktop_dedicated_network ? "legacy" : "")} disabled={busy}
             onValueChange={node => perform(async () => {
                if (profile.browser_profile) {
@@ -692,7 +692,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
       {browserFirst && <label>{tr("账号浏览器名称")}
         <input value={browserLabel} maxLength={64} required onChange={event => setBrowserLabel(event.target.value)} />
       </label>}
-      {desktopNetwork && !!proxySources.length && <label>{tr("账号出口")}<InlineSelect inline aria-label={tr("新账号出口")} value={node} onValueChange={setNode}>
+      {desktopNetwork && !!proxySources.length && <label>{tr("账号出口")}<InlineSelect aria-label={tr("新账号出口")} value={node} onValueChange={setNode}>
         <option value="">{tr("跟随环境出口")}</option>
         {proxySources.map(source=><optgroup key={source.id} label={source.name}>{source.nodes.map(n=><option value={n.id} key={n.id} disabled={Boolean(n.blocked_reason)}>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</option>)}</optgroup>)}
       </InlineSelect></label>}

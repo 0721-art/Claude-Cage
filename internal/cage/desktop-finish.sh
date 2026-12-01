@@ -12,7 +12,7 @@ for marker in app-pid account-browser-pid; do
   if [[ -r "$runtime/$marker" ]]; then
     read -r app < "$runtime/$marker"
     if [[ $app =~ ^[1-9][0-9]*$ ]] && grep -Fqx "0::/system.slice/$unit" "/proc/$app/cgroup" 2>/dev/null; then
-      if [[ " ${pids[*]} " != *" $app "* ]]; then
+      if (( ${#pids[@]} == 0 )) || [[ " ${pids[*]} " != *" $app "* ]]; then
         pids+=("$app")
         kill -TERM "$app" 2>/dev/null || :
       fi
@@ -20,6 +20,7 @@ for marker in app-pid account-browser-pid; do
   fi
 done
 for _ in {1..160}; do
+  (( ${#pids[@]} > 0 )) || break
   alive=()
   for app in "${pids[@]}"; do
     if [[ -d /proc/$app ]]; then alive+=("$app"); fi
