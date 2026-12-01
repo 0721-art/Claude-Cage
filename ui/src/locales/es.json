@@ -3558,6 +3558,7 @@
   "地区语言建议": "Idioma sugerido según la región",
   "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。": "La versión de Linux se actualiza con el paquete del sistema. Guarda tu trabajo, detén el entorno y cierra Cage. Después instala el nuevo paquete .deb. Se conservarán los datos de usuario.",
   "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。": "El cliente ligero se actualiza con un paquete independiente. Cierra el cliente antes de sustituirlo. Se conservará la configuración de conexión y las tareas en la nube continuarán.",
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。": "Una directiva WDAC o AppLocker del sistema limita Windows PowerShell al modo de lenguaje restringido (ConstrainedLanguage), por lo que no se puede instalar la actualización. Se ha conservado la aplicación actual. Pida al administrador del dispositivo que ajuste la directiva y vuelva a intentarlo.",
   "{0} Token": "{0} tokens",
   "不发送通知": "No enviar notificaciones",
   "客机公网 UDP、IPv6、ICMP：阻断": "Se bloquea el tráfico público UDP, IPv6 e ICMP del sistema invitado",
