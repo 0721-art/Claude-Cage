@@ -18,7 +18,7 @@ Clash/ClashX 的自动查找只覆盖传统配置目录（`~/.config/clash`）�
 
 Cage 会复制节点及认证参数，由内置核心独立连接；原软件的配置、分组、分流规则、系统代理和监听端口保持原样。Clash Verge 的订阅记录如果带有 HTTPS 链接，也会保留，可在 Cage 的“订阅”页手动更新；导入本身读取本地副本，不下载订阅。当前生效配置会包含已缓存的 provider 节点；未缓存或不兼容的节点会提示，Cage 不执行原软件的配置脚本。Clash Neo 的 `nexo` 和 Clash Verge Ninja 的 `ninja` 是这些客户端专用核心的私有协议，随附的标准 Mihomo 核心无法解析，这类节点会在预览和导入结果中列为跳过并说明原因；请向服务商获取同一出口的标准 Mihomo 兼容节点后再导入。
 
-Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录下的本地 `#!include`，`underlying-proxy` 会转成代理链。VLESS（含 REALITY 与 `flow`）会转换为对应节点，REALITY 节点按 Surge 的行为使用 Chrome 指纹。远程 `#!include` 不会下载，相关节点需在 Surge 中导出完整配置后再导入；WireGuard、Snell v4 及以上、使用钥匙串私钥的 SSH、非 Shadowsocks 的 ShadowTLS、`encryption` 不是 `none` 的 VLESS，以及链到多成员分组的节点，会在预览中列为未导入。
+Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录下的本地 `#!include`，`underlying-proxy` 会转成代理链。VLESS（含 REALITY 与 `flow`）会转换为对应节点。远程 `#!include` 不会下载，相关节点需在 Surge 中导出完整配置后再导入；WireGuard、Snell v4 及以上、使用钥匙串私钥的 SSH、非 Shadowsocks 的 ShadowTLS、`encryption` 不是 `none` 的 VLESS，以及链到多成员分组的节点，会在预览中列为未导入。
 
 自动查找限于软件常用的数据目录。如果检测到 `FlClash for oixCloud` 等使用 `age` 加密保存的配置文件，Cage 不会解密私有配置，会在列表中标出客户端名称及不可直接导入的原因；请先从原软件或服务商导出含节点的明文 Clash/Mihomo 配置，再通过“添加来源”导入或手动添加节点。Windows 上的 FlClash for oixCloud 也可能装在 `%APPDATA%\com.follow\FlClash for oixCloud`，配置以 `FLEN` 开头的私有加密格式保存，Cage 同样只标出不可直接导入的原因，请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML。Windows 上的 SakuraCat（`%APPDATA%\SakuraCat\SakuraCat`）以私有格式保存配置，Cage 只会在列表中标出它并说明迁移方法：通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入；它的本机代理端口不能直接作为节点。便携版、自定义目录或其他格式同样可通过“添加来源”导入。远程连接不读取服务器上的代理软件配置；请手动上传要使用的配置。
 
@@ -51,13 +51,13 @@ Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录�
 | TUIC | `tuic://UUID:密码@服务器:端口?congestion_control=…#名称` | TUIC v4 token 链接暂不支持 |
 | AnyTLS | `anytls://密码@服务器:端口?sni=…#名称` | 支持 `insecure`、`fp`、`alpn` |
 
-Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，支持 `obfs`（`none`、`websocket`、`grpc`、`h2`，VMess 另支持 `http`）、`obfsParam`、`path`、`tls`、`peer`、`allowInsecure`、`alpn`、`fp`、`tfo`、`udp` 及 VMess 的 `alterId`。开启 `mux` 或 `xtls`、`obfsParam` 为 JSON 请求头，或含其他参数的链接会列在跳过原因中，请改用 Clash/Mihomo YAML。
+Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，支持 `obfs`（`none`、`websocket`、`grpc`、`h2`，VMess 另支持 `http`）、`obfsParam`、`path`、`tls`、`peer`、`allowInsecure`、`alpn`、`fp`、`tfo`、`udp`、VLESS 的 `pbk`/`sid`（与 `tls=1` 一起转换为 REALITY）及 VMess 的 `alterId`；VLESS 的 `xtls=2` 转换为 `flow: xtls-rprx-vision`。开启 `mux`、`xtls` 为其他非 0 取值、`obfsParam` 为 JSON 请求头，或含其他参数的链接会列在跳过原因中，请改用 Clash/Mihomo YAML。
 
 无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。Xray/v2rayN 原生 JSON 与只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。同一份配置中 `type: inline` 的 provider 节点会一并导入；设置了 `override` 或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
 
 普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境公网 UDP 的阻断规则不受这些协议选项影响。
 
-分享链接与 YAML 的边界不同：分享链接需要由 Cage 转换为核心参数，只转换上表列出的传输方式，`xhttp`、`kcp`、`quic` 等链接会列在跳过原因中；Clash/Mihomo YAML 节点的传输参数原样交给随附核心。随附 Mihomo 支持 VLESS 的 `network: xhttp`，因此 YAML 中的 XHTTP 节点可以导入，例如 `xhttp-opts: {mode: stream-one, path: /路径}`；核心不接受的参数组合（例如当前版本中 `stream-one` 再加 `download-settings`）会在“导入并验证”时整体校验失败，原配置保持不变。
+分享链接与 YAML 的边界不同：分享链接需要由 Cage 转换为核心参数，只转换上表列出的传输方式，`xhttp`、`kcp`、`quic` 等链接会列在跳过原因中；Clash/Mihomo YAML 节点的传输参数原样交给随附核心。无论从哪种格式导入，未设置 `client-fingerprint` 的 REALITY 节点都会使用 `chrome` 指纹，与 Shadowrocket、Surge 等客户端的默认行为一致；已设置的指纹保持不变。随附 Mihomo 支持 VLESS 的 `network: xhttp`，因此 YAML 中的 XHTTP 节点可以导入，例如 `xhttp-opts: {mode: stream-one, path: /路径}`；核心不接受的参数组合（例如当前版本中 `stream-one` 再加 `download-settings`）会在“导入并验证”时整体校验失败，原配置保持不变。
 
 “导入并验证”只是静态校验：它确认核心能解析并加载节点参数，不连接服务器，也不证明服务端使用相同的传输方式和路径。节点能否真正连通，要在应用后看“测速”和“验证出口”：若测速提示连接节点或上游代理时出错，且出口检查全部中断，请向服务商核对该节点的传输参数，或改用同一出口的其他节点。
 
