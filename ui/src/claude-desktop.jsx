@@ -8,6 +8,7 @@ import {
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
 import { api, nativeAvailable } from "./api";
+import { localizeBackendMessage } from "./backend-message.mjs";
 import { SafetyMessage } from "./safety-message";
 import { RemoteView } from "./views";
 import { useWindowVisibility } from "./window-visibility";
@@ -165,7 +166,7 @@ export function ClaudeDesktop({
       {busy && ownJob && (
         <div className="desktop-progress" role="status">
           <RefreshCw size={16} className="spin" />
-          {status.job.message}
+          {localizeBackendMessage(status.job.message, tr)}
           <button className="text-button" onClick={onDetails}>
             {tr("查看进度")}
           </button>

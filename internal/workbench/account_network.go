@@ -479,7 +479,9 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 	if err != nil {
 		return "", err
 	}
-	if a.Source != "" {
+	if a.BrowserProfile {
+		command = "export CAGE_LOGIN_OWNER=" + a.DesktopInstanceID + " CAGE_ACCOUNT_BROWSER=" + accountBrowserOpener + "; " + command
+	} else if a.Source != "" {
 		command = "export CAGE_LOGIN_OWNER=" + a.ID + "; " + command
 	}
 	if a.ProxyNodeID == "" {
@@ -639,6 +641,9 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 		switch strings.TrimSpace(string(state)) {
 		case "inactive", "failed":
 		default:
+			if a.BrowserProfile {
+				return errors.New("请先关闭账号浏览器和 Desktop。")
+			}
 			return errors.New("请先关闭该账号的 Desktop，再切换出口")
 		}
 		if a.ProxyNodeID != "" {
