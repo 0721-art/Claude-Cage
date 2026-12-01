@@ -1156,6 +1156,13 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.startEnvironmentDisk(true, true)
 		}
+		if s.vmRunning() {
+			// The network recheck button starts an environment that runs but
+			// is not ready, as with a browser controller stuck starting.
+			if err := s.recoverBrowserControl(); err != nil {
+				return err
+			}
+		}
 		return s.hookStartEnv(true)
 	})
 }
