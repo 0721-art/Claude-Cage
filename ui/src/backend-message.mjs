@@ -41,6 +41,11 @@ const deviceValueMessages = [
 ];
 
 export const backendMessageKeys = [
+  "账号出口不可用，请检查节点或确认切换出口。",
+  "账号浏览器未能打开，请检查 Chromium 和账号出口。",
+  "账号浏览器未能打开页面，请确认配置已打开。",
+  "请先关闭账号浏览器和 Desktop。",
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。",
   "启动 Linux 基础环境",
   "准备 Linux 环境",
   "虚拟机内存分配失败",
