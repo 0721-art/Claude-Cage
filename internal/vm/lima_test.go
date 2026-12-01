@@ -211,7 +211,11 @@ func TestLimaLifecycle(t *testing.T) {
 
 	// A path Lima reads as written; those it would read as another (a Go
 	// template, what JSON escapes) refused, nothing written.
-	amp := paths.Host(filepath.Join(t.TempDir(), "R&D <x>"))
+	name := "R&D <x>"
+	if runtime.GOOS == "windows" {
+		name = "R&D x" // Windows file names cannot hold < or >.
+	}
+	amp := paths.Host(filepath.Join(t.TempDir(), name))
 	os.MkdirAll(amp, 0o755)
 	withAmp := []Mount{{Location: amp, MountPoint: paths.Guest(amp), Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin", ReadonlyNames: []string{".git", "a&b"}}}}
 	if err := l.Edit(ctx, "p-12345678", Settings{Mounts: &withAmp}); err != nil {
