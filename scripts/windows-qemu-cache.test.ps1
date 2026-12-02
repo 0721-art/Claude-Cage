@@ -132,7 +132,21 @@ sys.exit(subprocess.call([str(compiler), *arguments]))
             }
         } finally {
             Pop-Location
-            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+            foreach ($name in $saved.Keys) {
+                # PowerShell converts an untyped null to an empty string for this .NET call.
+                # An absent compiler override must stay absent for the QEMU fingerprint.
+                if ($null -eq $saved[$name]) {
+                    [Environment]::SetEnvironmentVariable($name, [NullString]::Value)
+                } else {
+                    [Environment]::SetEnvironmentVariable($name, $saved[$name])
+                }
+            }
+        }
+        foreach ($name in $saved.Keys) {
+            $actual = [Environment]::GetEnvironmentVariable($name)
+            if (($null -eq $saved[$name]) -ne ($null -eq $actual) -or $saved[$name] -cne $actual) {
+                throw "The compiler preflight test changed the caller's $name."
+            }
         }
         if ($preflight.Exit -ne 0) { throw "The QEMU compiler preflight rejected caller CC and CXX:`n$($preflight.Output)" }
         foreach ($variable in @('CC', 'CXX')) {
