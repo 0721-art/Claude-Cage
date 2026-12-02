@@ -921,14 +921,14 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
       {model.panes.map((a) => {
         const node = a.proxy_node_id && proxySources.flatMap(source => source.nodes).find(item => item.id === a.proxy_node_id);
         const route = a.proxy_node_id ? node?.name || tr("已绑定节点不可用") : tr("跟随环境出口");
-        const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason));
+        const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || node.relay_required));
         const run = Boolean(model.pending) || !ready;
         return <DesktopPane
           key={a.id}
           account={a}
           heading={a.browser_profile && <span className="account-browser-heading">
             <DesktopAccountLabel account={a} />
-            <small title={route}>{tr("账号出口")} · {route}{node?.blocked_reason ? " · " + tr("已绑定节点不可用") : ""}</small>
+            <small title={route}>{tr("账号出口")} · {route}{node?.blocked_reason || node?.relay_required ? " · " + tr("已绑定节点不可用") : ""}</small>
           </span> || undefined}
           headerActions={a.browser_profile && <span className="account-browser-actions">
             <button disabled={run} onClick={() => model.act(a, "browser")}

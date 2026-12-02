@@ -20,7 +20,7 @@ Cage 会复制节点及认证参数，由内置核心独立连接；原软件的
 
 Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录下的本地 `#!include`，`underlying-proxy` 会转成代理链。VLESS（含 REALITY 与 `flow`）会转换为对应节点。远程 `#!include` 不会下载，相关节点需在 Surge 中导出完整配置后再导入；WireGuard、Snell v4 及以上、使用钥匙串私钥的 SSH、非 Shadowsocks 的 ShadowTLS、`encryption` 不是 `none` 的 VLESS，以及链到多成员分组的节点，会在预览中列为未导入。
 
-自动查找限于软件常用的数据目录。如果检测到 `FlClash for oixCloud` 等使用 `age` 加密保存的配置文件，Cage 不会解密私有配置，会在列表中标出客户端名称及不可直接导入的原因；请先从原软件或服务商导出含节点的明文 Clash/Mihomo 配置，再通过“添加来源”导入或手动添加节点。Windows 上的 FlClash for oixCloud 也可能装在 `%APPDATA%\com.follow\FlClash for oixCloud`，配置以 `FLEN` 开头的私有加密格式保存，Cage 同样只标出不可直接导入的原因，请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML。Windows 上的 SakuraCat（`%APPDATA%\SakuraCat\SakuraCat`）以私有格式保存配置，Cage 只会在列表中标出它并说明迁移方法：通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入；它的本机代理端口不能直接作为节点。便携版、自定义目录或其他格式同样可通过“添加来源”导入。远程连接不读取服务器上的代理软件配置；请手动上传要使用的配置。
+自动查找限于软件常用的数据目录。如果检测到 `FlClash for oixCloud` 等使用 `age` 加密保存的配置文件，Cage 不会解密私有配置，会在列表中标出客户端名称及不可直接导入的原因；请先从原软件或服务商导出含节点的明文 Clash/Mihomo 配置，再通过“添加来源”导入或手动添加节点。Windows 上的 FlClash for oixCloud 也可能装在 `%APPDATA%\com.follow\FlClash for oixCloud`，配置以 `FLEN` 开头的私有加密格式保存，Cage 同样只标出不可直接导入的原因，请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML。macOS 上，蓝天云和 SakuraCat 可能共用 `~/.config/com.vortex.helper/config.yaml`。Cage 仅检查该文件是否存在，并显示共享目录提示。私有缓存不能直接导入；如服务商提供兼容的明文配置或订阅，请参见[把原客户端的代理链迁到 Cage](#把原客户端的代理链迁到-cage)。Windows 上的 SakuraCat（`%APPDATA%\SakuraCat\SakuraCat`）以私有格式保存配置，Cage 只会在列表中标出它并说明迁移方法：通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入；它的本机代理端口不能直接作为节点。便携版、自定义目录或其他格式同样可通过“添加来源”导入。远程连接不读取服务器上的代理软件配置；请手动上传要使用的配置。
 
 ## 导入自己的代理
 
@@ -53,7 +53,13 @@ Surge 配置读取 `[Proxy]` 和 `[Proxy Group]` 中的节点，跟随同目录�
 
 Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，支持 `obfs`（`none`、`websocket`、`grpc`、`h2`，VMess 另支持 `http`）、`obfsParam`、`path`、`tls`、`peer`、`allowInsecure`、`alpn`、`fp`、`tfo`、`udp`、VLESS 的 `pbk`/`sid`（与 `tls=1` 一起转换为 REALITY）及 VMess 的 `alterId`；VLESS 的 `xtls=2` 转换为 `flow: xtls-rprx-vision`。开启 `mux`、`xtls` 为其他非 0 取值、`obfsParam` 为 JSON 请求头，或含其他参数的链接会列在跳过原因中，请改用 Clash/Mihomo YAML。
 
-无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。Xray/v2rayN 原生 JSON 与只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。同一份配置中 `type: inline` 的 provider 节点会一并导入；设置了 `override` 或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
+有些订阅把剩余流量、重置时间、套餐到期、客户端推荐或官网链接写成代理节点。名称符合这些提示格式、且地址为 `8.8.8.8:8` 时，Cage 会在导入和刷新时跳过该条目，并在来源的“查看原因”中标为“订阅信息占位节点”。
+
+无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。Xray/v2rayN 原生 JSON 与只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。同一份配置中 `type: inline` 的 provider 节点会一并导入；设置了 `override` 或过滤规则的 inline provider 会列在跳过原因中。
+
+Clash/Mihomo 节点通过 `dialer-proxy` 指定中转。分组只有一个本来源节点时，Cage 使用该节点中转。如果 `url-test` 或 `fallback` 明确列出多个可直接连接的本来源节点，选择出口即可使用整组中转。Cage 使用内置探测设置，按最低延迟选择节点或按原顺序故障转移。
+
+如果分组通过 `include-all`、`use` 或过滤规则决定成员，或多成员分组需要手动选择，出口会提示“请在代理链中为此节点配置中转”。在代理链中先添加中转节点，再把该出口设为最后一跳并应用。单独引用 `DIRECT`、缺失节点或循环的单成员分组仍会列在跳过原因中。
 
 普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境公网 UDP 的阻断规则不受这些协议选项影响。
 
@@ -210,6 +216,8 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 
 ## DNS 与诊断
 
+在加密 DNS 设置中，可以从预设选择 Quad9、AdGuard DNS 或 OpenDNS 作为主端点或追加到备用列表。选择只修改草稿，保存后生效。
+
 业务 DNS 通过所选代理转发。入口在“设置 → 网络与代理”：
 
 | 设置 | 默认 | 用途 |
@@ -217,7 +225,7 @@ Windows 主机只选择带可用 IPv4 和默认路由的硬件网卡；VPN、TUN
 | 加密 DNS | `https://1.1.1.1/dns-query` | 环境内的业务 DNS、联网检查中的 DNS 项和内置核心自身的解析器都使用它，经所选节点发出。 |
 | 备用加密 DNS | 空 | 每行一个 HTTPS DoH 地址，最多 4 个。主端点连接失败、返回 429 或 5xx 时按顺序改用下一个，同样经所选节点发出；最近一次成功的端点优先使用，避免每次查询都等待被阻断的端点超时；改用备用端点后每隔 5 分钟让一次查询先回试主端点，主端点恢复后重新优先使用，不会因一次偶发失败长期停留在备用端点或公共 DNS 上。 |
 | 公共 DNS 备用 | 关闭 | 开启后在以上端点之后追加 Google 公共 DNS `https://8.8.8.8/dns-query`。 |
-| 节点域名解析 | `https://1.1.1.1/dns-query`、`https://223.5.5.5/dns-query` | 经主机网络解析节点服务器域名和主机网络下载。只接受数字 IP 的 DoH 地址，因为这一步没有其他解析器。加密 DNS 或备用端点填写域名时，该域名也由这里的服务经主机网络解析（不经所选节点），因此这些服务商会看到该 DoH 域名。 |
+| 节点域名解析 | `https://223.5.5.5/dns-query`、`https://223.6.6.6/dns-query`、`https://1.12.12.12/dns-query`、`https://1.1.1.1/dns-query` | 经主机网络解析节点服务器域名和主机网络下载。只接受数字 IP 的 DoH 地址，因为这一步没有其他解析器。这些地址会一起查询，采用先返回的可用结果，因此其中一个地址被丢弃时不会挡住其余地址。加密 DNS 或备用端点填写域名时，该域名也由这里的服务经主机网络解析（不经所选节点），因此这些服务商会看到该 DoH 域名。 |
 
 联网检查、客机 DNS 与内置核心读取同一组端点，不会出现检查用一个端点、实际解析用另一个端点的情况。所有端点都不可用时，错误提示会列出端点主机名并指向上述设置；不显示端点路径，因为部分服务把个人解析器 ID 放在路径里。
 

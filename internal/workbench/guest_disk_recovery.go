@@ -10,12 +10,25 @@ import (
 
 // All operations run locally inside the selected guest. The client can neither
 // supply paths nor change apt arguments, and only a recent preview can clean.
-const inspectGuestSpace = `/usr/bin/python3 -I - <<'PY'
-import json, os
+const inspectGuestSpace = `sudo -n /usr/bin/python3 -I - <<'PY'
+import json, os, stat
 from pathlib import Path
 disk = os.statvfs("/")
 archives = Path("/var/cache/apt/archives")
-size = sum(p.lstat().st_size for p in archives.glob("*.deb") if not p.is_symlink() and p.is_file())
+size = 0
+for directory in (archives, archives / "partial"):
+    try:
+        for entry in directory.iterdir():
+            if entry.name == "lock":
+                continue
+            try:
+                info = entry.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                size += info.st_blocks * 512
+    except FileNotFoundError:
+        pass
 print(json.dumps(dict(total=disk.f_blocks*disk.f_frsize, available=disk.f_bavail*disk.f_frsize, packages=size)))
 PY`
 const cleanGuestPackages = "sudo -n /usr/bin/apt-get -o Dir::Cache::archives=/var/cache/apt/archives clean"

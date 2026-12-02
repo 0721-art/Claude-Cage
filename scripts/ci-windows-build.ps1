@@ -128,13 +128,14 @@ try {
         #   改名被拒（Access is denied），改名时读取也失败，同时编辑不能各自完成。
         $knownWindowsGaps = '^(TestLimaEditConcurrent)$'
         try {
-            Invoke-BuildTool 'go' @('test', '-skip', $knownWindowsGaps, './cmd/...', './internal/...')
+            Invoke-BuildTool 'go' @('test', '-skip', $knownWindowsGaps, './cmd/...', './internal/...', './packaging/windows')
         } finally {
             $env:PATH = $testPath
         }
         Invoke-BuildTool 'node' @('scripts/test-proxy-core.mjs', (Join-Path $repository '_output/windows-amd64/app/resources/mihomo.exe'))
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/driver/qemu', '-run', 'Test(WindowsFirmwareArgument|WindowsPackagedFirmwareBeatsOldUserCopy|WHPXQEMU64Features|WindowsCPUResolution|QemuExecutionErrorWindows)$')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/hostagent', '-run', '^TestResourceProbeCommand$')
+        Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/instance')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/networks/usernet', '-run', 'TestNetstackWindowsNativeSocketPaths')
         Invoke-BuildTool 'go' @('vet', './cmd/cage', './internal/cage', './internal/workbench', './internal/appupdate', './internal/host')
     }
