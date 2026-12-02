@@ -2546,6 +2546,9 @@
   "留空将自动全随机生成一组全新的主机名、账户名、音频型号和显示尺寸；也可以手动指定或先点击下方按钮预览。": "Bannaan u dhaaf si si aan kala sooc lahayn loogu abuuro magac martigeliye, akoonno, nooc cod iyo cabbir shaashad oo cusub; ama gacanta ku geli oo hoos ka eeg.",
   "以下个人数据永久保留，绝不触碰": "Xogta shakhsiyeed ee soo socota weligeed waa la ilaaliyaa lama taabto",
   "彻底清理旧数据（不可恢复）": "Tirtirid joogto ah ee xogta hore (aan la soo celin karin)",
+  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "Habka degdega ahi marka hore wuu kaydiyaa xogta la doortay. Xirmada soo celinta waxaa la tirtiraa keliya marka hubinta deegaanku guulaysato oo la doortay nadiifinta joogtada ah.",
+  "旧资料已保留在恢复批次 {0} 中。": "Xogtii hore waxaa lagu kaydiyey xirmada soo celinta {0}.",
+  "已删除恢复批次。": "Xirmada soo celinta waa la tirtiray.",
   "默认保留旧环境归档或恢复批次以便随时回滚；勾选后仅在新环境验证就绪后立即删除旧数据释放空间，失败会自动回滚。": "Sida caadiga ah kaydkii hore waa la hayaa si dib loogu noqdo; haddii la doorto waxaa la tirtiraa oo keliya marka deegaanka cusub la xaqiijiyo, haddii ay fashilantana si toos ah ayay dib ugu noqotaa.",
   "一键换新机": "Hal-gujin mishiin cusub",
   "执行快速换机": "Fuli beddelka degdegga ah",
@@ -3657,8 +3660,5 @@
   "来自插件页面": "Ka yimid bogga kordhinta",
   "参数": "Halbeegyada",
   "无参数": "Halbeegyo ma jiraan",
-  "允许一次": "Oggolow hal mar",
-  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "Habka degdega ahi marka hore wuu kaydiyaa xogta la doortay. Xirmada soo celinta waxaa la tirtiraa keliya marka hubinta deegaanku guulaysato oo la doortay nadiifinta joogtada ah.",
-  "旧资料已保留在恢复批次 {0} 中。": "Xogtii hore waxaa lagu kaydiyey xirmada soo celinta {0}.",
-  "已删除恢复批次。": "Xirmada soo celinta waa la tirtiray."
+  "允许一次": "Oggolow hal mar"
 }

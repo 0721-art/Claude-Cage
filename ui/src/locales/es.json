@@ -2546,6 +2546,9 @@
   "留空将自动全随机生成一组全新的主机名、账户名、音频型号和显示尺寸；也可以手动指定或先点击下方按钮预览。": "Déjalo vacío para generar al azar un nuevo nombre de host, cuentas, modelo de audio y resolución, o especifícalos manualmente / previsualiza abajo.",
   "以下个人数据永久保留，绝不触碰": "Los siguientes datos personales se conservan siempre sin tocar",
   "彻底清理旧数据（不可恢复）": "Eliminar datos antiguos permanentemente (irreversible)",
+  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "El modo rápido guarda primero los datos seleccionados. El lote de recuperación solo se elimina si el entorno supera la verificación y se ha seleccionado la limpieza definitiva.",
+  "旧资料已保留在恢复批次 {0} 中。": "Los datos anteriores se han guardado en el lote de recuperación {0}.",
+  "已删除恢复批次。": "Se ha eliminado el lote de recuperación.",
   "默认保留旧环境归档或恢复批次以便随时回滚；勾选后仅在新环境验证就绪后立即删除旧数据释放空间，失败会自动回滚。": "Por defecto se conserva el archivo o lote de recuperación para revertir. Si se marca, los datos anteriores se eliminan solo tras verificar el nuevo entorno (con reversión automática si falla).",
   "一键换新机": "Cambiar a nueva máquina",
   "执行快速换机": "Ejecutar cambio rápido",
@@ -3657,8 +3660,5 @@
   "来自插件页面": "Desde la página del complemento",
   "参数": "Parámetros",
   "无参数": "Sin parámetros",
-  "允许一次": "Permitir una vez",
-  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "El modo rápido guarda primero los datos seleccionados. El lote de recuperación solo se elimina si el entorno supera la verificación y se ha seleccionado la limpieza definitiva.",
-  "旧资料已保留在恢复批次 {0} 中。": "Los datos anteriores se han guardado en el lote de recuperación {0}.",
-  "已删除恢复批次。": "Se ha eliminado el lote de recuperación."
+  "允许一次": "Permitir una vez"
 }
