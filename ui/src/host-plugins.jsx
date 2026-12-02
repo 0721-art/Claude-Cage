@@ -19,8 +19,21 @@ const permissions = {
   input: { title: "控制键盘和鼠标", text: "模拟键盘输入和鼠标操作。", icon: Keyboard },
   network: { title: "访问网络", text: "从这台电脑连接网络上的服务。", icon: Globe2 },
 };
-const builtIn = { commands: { title: "命令", description: "在已打开的项目文件夹中运行命令，较长的命令可在后台运行并稍后读取结果。" } };
-const toolNotes = { run_command: "在项目文件夹中运行一条命令", command_job: "读取或停止后台运行的命令" };
+const builtIn = {
+  commands: {
+    title: "主机模式",
+    description: "开启后允许 Claude 无挂载读写本机任意文件、运行本机命令与软件（如 Codex、QQ 等），并将终端命令默认路由到本机；停用后恢复纯环境隔离。",
+  },
+};
+const toolNotes = {
+  run_command: "在本机任意目录运行命令、启动软件或与其他本机 Agent 协作（支持标准输入与后台任务）",
+  command_job: "读取、等待或停止后台运行的本机命令",
+  read_local_file: "无需挂载项目，直接读取本机任意文本文件",
+  write_local_file: "无需挂载项目，在本机创建、覆盖或追加文本文件",
+  edit_local_file: "无需挂载项目，精确替换本机文件中的文本",
+  list_local_dir: "列出本机任意目录中的文件与子目录",
+  search_local_files: "按文件名或内容在本机任意目录中搜索文件",
+};
 const knownIcons = { commands: SquareTerminal, clock: Clock };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
 const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
@@ -711,44 +724,45 @@ function CopyField({ value, label }) {
 
 // Grants shows whether the plugin's tools are asked about on each call or
 // allowed for good. The same grant covers calls from Claude and from the
-// plugin's own pages. Commands are allowed per open project, in the
-// confirmation window or here; Windows's window offers only allow and deny.
+// plugin's own pages. The built-in commands plugin (Host Mode) grants
+// computer-wide commands and local file access, while keeping any legacy
+// per-project grants visible so they can still be revoked.
 function Grants({ model, plugin, onConfirm }) {
   const tr = useTranslation();
   const { busy, change } = model;
-  const [choice, setChoice] = useState("");
   const key = `always:${plugin.name}`;
   if (plugin.built_in && plugin.name === "commands") {
+    const always = Boolean(plugin.always);
     const projects = plugin.always_projects || [];
-    const open = (model.view?.folders || []).filter(folder => !projects.includes(folder));
-    const project = open.includes(choice) ? choice : open[0] || "";
-    const revoke = async project => {
-      if (!project && !await onConfirm({ title: "撤销全部项目的授权？", body: "之后在任何项目中运行命令都会重新询问。", confirm: "全部撤销" })) return;
-      await change({ plugin: plugin.name, always: false, ...(project ? { project } : {}) }, key);
+    const setComputerAlways = async next => {
+      if (next && !await onConfirm({
+        title: "在本机始终允许主机模式？",
+        confirm: "始终允许",
+        body: "之后 Claude 在这台电脑上运行命令、启动软件或读写文件时不再逐次弹窗询问。操作以你的系统账户权限运行（默认保护 Cage 自身配置目录），可以随时在这里撤销。",
+      })) return;
+      await change({ plugin: plugin.name, always: next }, key);
     };
-    const allow = async () => {
-      if (!project || !await onConfirm({ title: "在这个项目中始终允许运行命令？", confirm: "始终允许",
-        body: translate("之后 Claude 在 {0} 中运行命令时不再询问。命令以你的系统账户权限在这台电脑上运行，可以随时在这里撤销。", project) })) return;
-      await change({ plugin: plugin.name, always: true, project }, key);
+    const revokeProject = async project => {
+      await change({ plugin: plugin.name, always: false, project }, key);
     };
     return (
       <section className="plugin-grants" aria-label={tr("授权")}>
         <div className="plugin-grants-head">
-          <div><strong>{tr("授权")}</strong><p>{tr("在确认窗口中选择“始终允许”，或在下方选择已打开的项目，在这些项目中运行命令就不再询问。")}</p></div>
-          {projects.length > 1 && <button type="button" disabled={Boolean(busy)} onClick={() => revoke("")}>{tr("全部撤销")}</button>}
+          <div>
+            <strong>{tr("授权")}</strong>
+            <p>{always ? tr("Claude 在本机运行命令、调用软件和读写文件时不再询问，可随时切回每次询问。") : tr("每次在本机运行命令或读写文件前弹窗确认；开启「始终允许」后与本机原生使用体验一致。")}</p>
+          </div>
+          <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
+            <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && setComputerAlways(false)}>{tr("每次询问")}</button>
+            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
+          </div>
         </div>
-        {open.length > 0 && <div className="plugin-grant-add">
-          <select value={project} disabled={Boolean(busy)} onChange={event => setChoice(event.target.value)} aria-label={tr("选择项目")}>
-            {open.map(folder => <option key={folder} value={folder}>{folder}</option>)}
-          </select>
-          <button type="button" disabled={Boolean(busy)} onClick={allow}>{tr("始终允许")}</button>
-        </div>}
-        {projects.length ? <ul className="plugin-grant-projects">
+        {!always && projects.length > 0 && <ul className="plugin-grant-projects">
           {projects.map(project => <li key={project}>
             <Folder size={15} aria-hidden="true" /><code title={project}>{project}</code>
-            <button type="button" disabled={Boolean(busy)} onClick={() => revoke(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => revokeProject(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
           </li>)}
-        </ul> : <p className="plugin-grants-empty">{tr("还没有始终允许的项目，每次运行命令都会询问。")}</p>}
+        </ul>}
       </section>
     );
   }
@@ -956,8 +970,8 @@ function Detail({ model, name, onConfirm, onPage }) {
         </div>
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("命令已停用") : tr("插件已停用")}</strong>
-        <p>{plugin.built_in && name === "commands" ? tr("Claude 将不能在这台电脑上运行命令。打开上方开关即可恢复。") : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
+        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : tr("插件已停用")}</strong>
+        <p>{plugin.built_in && name === "commands" ? tr("当前仅在隔离环境内运行，Claude 无法访问本机文件与软件。打开上方开关即可切回主机模式。") : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>

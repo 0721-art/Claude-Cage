@@ -328,3 +328,43 @@ func TestHostApprovalHTTPEndpointsRequireTrustedView(t *testing.T) {
 		t.Fatalf("got reply %+v, want (Always, true)", got)
 	}
 }
+
+func TestHostFileApprovalUsesUIModalAndRemembersGrant(t *testing.T) {
+	a := newHostApprovals()
+	a.allowAnyDir = true
+	var gotReq uiApprovalRequest
+	uiCalls, nativeCalls := 0, 0
+	a.uiAsk = func(_ context.Context, req uiApprovalRequest) (desktop.Scope, bool) {
+		uiCalls++
+		gotReq = req
+		return desktop.Always, true
+	}
+	a.ask = func(context.Context, string, string) (desktop.Scope, bool) {
+		nativeCalls++
+		return desktop.Deny, true
+	}
+
+	req := hostbridge.FileRequest{
+		Tool:    "write_local_file",
+		Path:    "/tmp/example.txt",
+		Summary: "write /tmp/example.txt (12 bytes)",
+		Bytes:   12,
+		Write:   true,
+	}
+	if err := a.approveFile(context.Background(), req); err != nil {
+		t.Fatalf("first approveFile: %v", err)
+	}
+	if uiCalls != 1 || nativeCalls != 0 {
+		t.Fatalf("calls: ui=%d native=%d, want 1/0", uiCalls, nativeCalls)
+	}
+	if gotReq.Kind != "tool" || gotReq.Target != "local" || gotReq.Plugin != hostCommandsPlugin || gotReq.Tool != "write_local_file" {
+		t.Fatalf("unexpected UI approval request: %+v", gotReq)
+	}
+	// Second call should reuse the computer-wide always grant without prompting again.
+	if err := a.approveFile(context.Background(), req); err != nil {
+		t.Fatalf("second approveFile: %v", err)
+	}
+	if uiCalls != 1 || nativeCalls != 0 {
+		t.Fatalf("second call prompted again: ui=%d native=%d", uiCalls, nativeCalls)
+	}
+}

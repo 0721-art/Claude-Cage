@@ -18,15 +18,20 @@ const (
 	hostApprovalCommandMax = 4000
 )
 
+var hostCommandsPermissions = []string{"commands", "files"}
+
 // hostApprovals asks the user before each command Claude runs on this
 // computer and each call to a plugin's tool. "Always" is remembered in
-// grants, for one project's commands or one plugin, until the user takes it
-// back.
+// grants, for the built-in commands plugin, a legacy project grant, or one
+// external plugin, until the user takes it back.
 type hostApprovals struct {
 	checkProject func(string) error
 	ask          func(ctx context.Context, title, msg string) (desktop.Scope, bool)
 	uiAsk        func(ctx context.Context, req uiApprovalRequest) (desktop.Scope, bool)
 	remoteAsk    func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
+	// allowAnyDir enables computer-wide commands/files grants under
+	// plugin:commands instead of scoping grants per project.
+	allowAnyDir bool
 	// grants is nil where nothing is remembered beyond this start.
 	grants *hostGrants
 	// permissions are those each loaded plugin declares.
@@ -54,6 +59,29 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		Shell:   request.Shell,
 		Command: request.Command,
 	}
+	if !a.allowAnyDir && a.checkProject != nil {
+		if err := a.checkProject(request.Project); err != nil {
+			return err
+		}
+	}
+	// If already granted (whole commands plugin or legacy project grant), skip
+	// the dialog-displayability limit so long scripts or agent prompts run.
+	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) ||
+		(request.Project != "" && a.alwaysAllowed(hostGrantProject+request.Project, []string{"commands"})) {
+		if strings.ContainsRune(request.Command, '\x00') || strings.ContainsRune(request.Stdin, '\x00') {
+			return unshowableRequest("the request contains NUL bytes and was not run")
+		}
+		if !a.allowAnyDir && a.checkProject != nil {
+			return a.checkProject(request.Project)
+		}
+		return nil
+	}
+	grantKey := hostGrantPlugin + hostCommandsPlugin
+	grantPerms := hostCommandsPermissions
+	if !a.allowAnyDir && request.Project != "" {
+		grantKey = hostGrantProject + request.Project
+		grantPerms = []string{"commands"}
+	}
 	uiReq := uiApprovalRequest{
 		Kind:        "command",
 		Target:      "local",
@@ -62,19 +90,44 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		Dir:         request.Dir,
 		Shell:       request.Shell,
 		Command:     request.Command,
-		Permissions: []string{"commands"},
+		Permissions: grantPerms,
 	}
-	if a.checkProject != nil {
-		if err := a.checkProject(request.Project); err != nil {
-			return err
-		}
-	}
-	err := a.decideWithRequest(ctx, hostGrantProject+request.Project, []string{"commands"}, request.Command+request.Dir+request.Shell, len(request.Command),
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request), prompt, uiReq, false)
-	if err == nil && a.checkProject != nil {
+	shown := request.Command + request.Dir + request.Shell + request.Stdin
+	length := len(request.Command) + len(request.Stdin)
+	err := a.decideWithRequest(ctx, grantKey, grantPerms, shown, length,
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt, uiReq, false)
+	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
 	return err
+}
+
+func (a *hostApprovals) approveFile(ctx context.Context, request hostbridge.FileRequest) error {
+	if a.alwaysAllowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		return nil
+	}
+	prompt := remoteApprovalPrompt{
+		Kind:      "tool",
+		Plugin:    hostCommandsPlugin,
+		Tool:      request.Tool,
+		Arguments: request.Summary,
+	}
+	uiReq := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      hostCommandsPlugin,
+		Tool:        request.Tool,
+		Arguments:   request.Summary,
+		Permissions: hostCommandsPermissions,
+	}
+	action := "允许 Claude 读取这台电脑上的文件？"
+	if request.Write {
+		action = "允许 Claude 修改这台电脑上的文件？"
+	}
+	footer := "\n\n「始终允许」会记住对主机模式插件（命令与本地文件）的授权，以后不再询问；可以在插件页随时撤销。"
+	return a.decideWithRequest(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions, request.Summary, len(request.Summary),
+		action,
+		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary+footer, prompt, uiReq, false)
 }
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
@@ -198,11 +251,22 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
 }
 
-func hostApprovalMessage(request hostbridge.CommandRequest) string {
-	shellLine := ""
-	if request.Shell != "" {
-		shellLine = "\nShell　" + request.Shell
+func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) string {
+	var header strings.Builder
+	if request.Project != "" {
+		header.WriteString("项目「" + filepath.Base(request.Project) + "」\n")
 	}
-	return "项目「" + filepath.Base(request.Project) + "」\n目录　" + request.Dir + shellLine + "\n\n" + request.Command +
-		"\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。「始终允许」会记住对该项目的授权，以后在这个项目里运行命令不再询问；可以在插件页随时撤销。"
+	header.WriteString("目录　" + request.Dir)
+	if request.Shell != "" {
+		header.WriteString("\nShell　" + request.Shell)
+	}
+	body := request.Command
+	if request.Stdin != "" {
+		body += "\n\n标准输入\n" + request.Stdin
+	}
+	footer := "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。「始终允许」会记住对该项目的授权，以后在这个项目里运行命令不再询问；可以在插件页随时撤销。"
+	if computerWide || request.Project == "" {
+		footer = "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。「始终允许」会记住对主机模式插件（命令与本地文件）的授权，以后不再询问；可以在插件页随时撤销。"
+	}
+	return header.String() + "\n\n" + body + footer
 }
