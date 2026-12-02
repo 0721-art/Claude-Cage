@@ -296,6 +296,11 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 				return err
 			}
 		}
+		// Existing profiles stored the old built-in DoH. Upgrade that one
+		// value before the environment or the proxy core reads it (#470).
+		if err = cage.MigrateLegacyDefaultDNS(configPath); err != nil {
+			return err
+		}
 		s.bundledPlugins().ensure()
 		if e := s.retireLocalProxyCore(); e != nil {
 			// Revoke the gate even if the old process cannot be stopped.
