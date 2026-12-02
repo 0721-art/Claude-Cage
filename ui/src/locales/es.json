@@ -3602,5 +3602,6 @@
   "账号浏览器未能打开，请检查 Chromium 和账号出口。": "No se pudo abrir el navegador de la cuenta. Comprueba Chromium y la salida de la cuenta.",
   "账号浏览器未能打开页面，请确认配置已打开。": "El navegador de la cuenta no pudo abrir la página. Comprueba que el perfil esté abierto.",
   "请先关闭账号浏览器和 Desktop。": "Cierra primero el navegador de la cuenta y Desktop.",
-  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "La identidad de inicio de sesión no coincide con el navegador de la cuenta. Vuelve a autorizar con la cuenta correspondiente."
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "La identidad de inicio de sesión no coincide con el navegador de la cuenta. Vuelve a autorizar con la cuenta correspondiente.",
+  "请在代理链中为此节点配置中转": "Configura un relé para este nodo en la cadena de proxies"
 }
