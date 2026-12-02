@@ -78,6 +78,7 @@ type Server struct {
 	guestUpdateRequired                              bool
 	guestUpdateError                                 string
 	storageRecoveryError                             string
+	deletedStorageMissing                            bool
 	closing                                          bool
 	shutdown                                         func()
 	claudeAccounts                                   claudeAccountManager
@@ -288,6 +289,8 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			if err = s.prepareEnvironment(); err != nil {
 				return err
 			}
+			// One read for the home screen. Later polls reuse this snapshot.
+			s.cacheDeletedStorage()
 		}
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
@@ -886,6 +889,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"environment_identity_directory": cage.EnvironmentIdentityDir(s.profile),
 		"local_vm_storage":               s.localVMStorage(), "project_error": projectError, "project_errors": s.projectErrors,
 		"storage_recovery": s.storageRecoveryStatusLocked(),
+		"storage_missing":  s.deletedStorageMissing,
 		"keyboard":         s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),

@@ -414,6 +414,9 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err := s.requireStorageReady(); err != nil {
 		return err
 	}
+	if s.cacheDeletedStorage() {
+		return fmt.Errorf("%w，请选择一个还在的本地文件夹后再启动", cage.ErrStorageMissing)
+	}
 	if err := s.requireCurrentLinuxTransferMount(); err != nil {
 		return err
 	}

@@ -3657,5 +3657,8 @@
   "来自插件页面": "Ka yimid bogga kordhinta",
   "参数": "Halbeegyada",
   "无参数": "Halbeegyo ma jiraan",
-  "允许一次": "Oggolow hal mar"
+  "允许一次": "Oggolow hal mar",
+  "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo.",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
 }
