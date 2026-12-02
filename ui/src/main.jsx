@@ -48,7 +48,7 @@ import { TERMINAL_LIMIT, liveTerminalCount } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
-import { desktopTitle, fallbackDesktopInstance } from "./account-desktop-state.mjs";
+import { desktopTitle, fallbackDesktopInstance, workbenchAudioEnabled, workbenchYieldsClipboard } from "./account-desktop-state.mjs";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
 import { AccountProvider, AccountGate, useAccount } from "./account";
@@ -511,7 +511,12 @@ function App() {
     }
   };
   const viewingAccountDesktop = desktopOpen && accountDesktops.panes.length > 0;
-  const audioEnabled = running && !viewingAccountDesktop && !storageRecovery && !status?.environment_update_required && !connectionError;
+  const audioEnabled = workbenchAudioEnabled({
+    running,
+    storageRecovery,
+    environmentUpdateRequired: status?.environment_update_required,
+    connectionError,
+  });
   const audio = useAudioOutput(audioEnabled);
   const mic = useAudioInput(audioEnabled);
   useEffect(() => {
@@ -558,10 +563,11 @@ function App() {
     }
   };
   const clipboardConnection = getClientContext().connection_id;
+  const clipboardYielded = workbenchYieldsClipboard({ accountDesktopShown: viewingAccountDesktop, managementPage, page: openPage, pluginDesktopRunning });
   const clipboardRef = useRef(null);
   const accountDesktopControl = useRef(null);
   useEffect(() => {
-    if (!status?.ready || viewingAccountDesktop || !nativeAvailable()) return;
+    if (!status?.ready || clipboardYielded || !nativeAvailable()) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
       onStatus: setToast,
@@ -571,7 +577,7 @@ function App() {
     clipboardRef.current = clipboard;
     window.cageSyncClipboard = () => clipboard.sync();
     return () => { clipboardRef.current = null; clipboard.dispose(); delete window.cageSyncClipboard; };
-  }, [status?.ready, viewingAccountDesktop, clipboardConnection]);
+  }, [status?.ready, clipboardYielded, clipboardConnection]);
   useEffect(() => {
     clipboardRef.current?.setVisible(windowVisible);
   }, [windowVisible]);

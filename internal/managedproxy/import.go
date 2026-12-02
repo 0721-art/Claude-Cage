@@ -105,8 +105,11 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		name, _ := p["name"].(string)
 		typ, _ := p["type"].(string)
 		server, _ := p["server"].(string)
+		notice := subscriptionNoticeLabel(name, server, p)
 		issue := NodeIssue{Index: i + 1}
-		if len(name) <= 240 {
+		if notice != "" {
+			issue.Name = notice // Do not copy a subscription URL or token from the notice.
+		} else if len(name) <= 240 {
 			issue.Name = name
 		}
 		if types[typ] {
@@ -117,6 +120,8 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 			issue.Reason = presetReasons[i]
 		case keyErrors[i] != nil:
 			issue.Reason = keyErrors[i].Error()
+		case notice != "":
+			issue.Reason = "订阅信息占位节点"
 		case strings.TrimSpace(name) == "" || len(name) > 240:
 			issue.Reason = "节点名称为空或过长"
 		case counts[name] > 1:
@@ -148,6 +153,7 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 					issue.Reason = err.Error()
 				}
 			}
+			defaultRealityFingerprint(p)
 		}
 		issues[i] = issue
 		if issue.Reason != "" {
@@ -225,6 +231,20 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		return nil, skipped, fmt.Errorf("没有可导入的节点，已跳过 %d 个；%s", len(skipped), strings.Join(details, "；"))
 	}
 	return out, skipped, nil
+}
+
+// defaultRealityFingerprint gives a REALITY node without client-fingerprint
+// the Chrome ClientHello. The core otherwise sends Go's own ClientHello, which
+// REALITY servers accept but never forward data for (#1260). Shadowrocket,
+// Surge and Xray clients send a browser fingerprint by default, so their
+// exports omit it. Every import path ends here, so the default is set once.
+func defaultRealityFingerprint(p map[string]any) {
+	if _, reality := p["reality-opts"]; !reality {
+		return
+	}
+	if fp, _ := p["client-fingerprint"].(string); fp == "" {
+		p["client-fingerprint"] = "chrome"
+	}
 }
 
 // singleNodeGroups maps each proxy group to its members when the group lists
@@ -326,6 +346,39 @@ func inlineProviderNodes(node *yaml.Node) ([]map[string]any, []string) {
 // Mihomo's decoder matches keys case-insensitively and treats '_' as '-'.
 func optionKey(key string) string {
 	return strings.ToLower(strings.ReplaceAll(key, "_", "-"))
+}
+
+// Some subscriptions encode notices as proxies at this exact endpoint.
+// Require both signals; the endpoint and descriptive names are valid on their own.
+func subscriptionNoticeLabel(name, server string, config map[string]any) string {
+	if server != "8.8.8.8" {
+		return ""
+	}
+	foundPort := false
+	for key, value := range config {
+		if !strings.EqualFold(key, "port") {
+			continue
+		}
+		if foundPort || (value != 8 && value != "8") {
+			return ""
+		}
+		foundPort = true
+	}
+	if !foundPort {
+		return ""
+	}
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "强烈推荐使用官方客户端") {
+		return "强烈推荐使用官方客户端"
+	}
+	if i := strings.IndexAny(name, ":："); i >= 0 {
+		label := strings.TrimSpace(name[:i])
+		switch label {
+		case "剩余流量", "距离下次重置剩余", "套餐到期", "官网":
+			return label
+		}
+	}
+	return ""
 }
 
 func normalizeImportKeys(p map[string]any, keys ...string) error {

@@ -171,7 +171,7 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 				t.Fatalf("got ip=%q err=%v", ip, err)
 			}
 			code := "node." + tc.stage + "." + tc.cause
-			if retry := errors.Is(err, context.DeadlineExceeded); retry != (tc.cause == "timeout") {
+			if retry := ExitProbeTransient(err); retry != (tc.cause == "timeout") {
 				t.Fatalf("%s: monitor timeout retry = %t", code, retry)
 			}
 			if usererror.Code(err) != code {
@@ -222,7 +222,7 @@ func TestExitProbeDoesNotDeferAfterAConnectionClosedOrTheCoreLoggedARejection(t 
 				services = append(services, closed...)
 			}
 			_, err := probeExitIPServices(context.Background(), &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
-			if usererror.Code(err) != "node.handshake.timeout" || errors.Is(err, context.DeadlineExceeded) {
+			if usererror.Code(err) != "node.handshake.timeout" || ExitProbeTransient(err) {
 				t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
 			}
 		})
@@ -338,12 +338,54 @@ func TestExitProbeReadsACoreSilentAboutAClosedStream(t *testing.T) {
 	if !errors.Is(err, ErrProxyConnectFailed) || usererror.Code(err) != "node.forward.closed" {
 		t.Fatalf("got %v", err)
 	}
-	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "公网 IPv4", "外网保持关闭。（代码 node.forward.closed）"} {
+	// A REALITY node without a matching uTLS fingerprint is accepted and then
+	// carries nothing, with nothing in the core's log either (#1260).
+	for _, want := range []string{"经代理节点转发请求失败", "没有记录到连接节点失败", "密码、UUID", "REALITY 节点缺少 client-fingerprint", "public-key、short-id", "公网 IPv4", "外网保持关闭。（代码 node.forward.closed）"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q: %v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "client-fingerprint") || strings.Contains(err.Error(), "分段传输") {
+	if strings.Contains(err.Error(), "分段传输") || strings.Contains(err.Error(), "client-fingerprint: safari") {
 		t.Fatalf("advice for another failure: %v", err)
+	}
+}
+
+// The core connects to an address only after the node's name resolved, so a
+// domain server that times out or has no route was resolved to an address
+// this machine cannot reach (#1220).
+func TestExitProbeSaysAResolvedNodeAddressIsUnreachable(t *testing.T) {
+	const resolved = "节点域名已解析成功，但解析到的地址经本机网卡不可达"
+	for _, tc := range []struct {
+		name    string
+		records []string
+		want    bool
+	}{
+		{"domain timed out", []string{dialFailureRecord(managedproxy.DialStageConnect, "timeout", managedproxy.RouteHopSingle) + " server=domain"}, true},
+		{"domain unreachable", []string{dialFailureRecord(managedproxy.DialStageConnect, "unreachable", managedproxy.RouteHopSingle) + " server=domain"}, true},
+		{"domain refused", []string{dialFailureRecord(managedproxy.DialStageConnect, "refused", managedproxy.RouteHopSingle) + " server=domain"}, false},
+		{"address timed out", []string{dialFailureRecord(managedproxy.DialStageConnect, "timeout", managedproxy.RouteHopSingle)}, false},
+		{"domain and address timed out", []string{
+			dialFailureRecord(managedproxy.DialStageConnect, "timeout", "") + " server=domain",
+			dialFailureRecord(managedproxy.DialStageConnect, "timeout", ""),
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := useDiagnosticStore(t)
+			var once sync.Once
+			services := stallingTLSServices(t, func() {
+				once.Do(func() {
+					for _, record := range tc.records {
+						_ = store.Record("warn", "proxy", record)
+					}
+				})
+			})
+			_, err := probeExitIPServices(context.WithValue(context.Background(), selectedRouteProbe{}, true), &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
+			if !errors.Is(err, ErrProxyConnectFailed) {
+				t.Fatalf("got %v", err)
+			}
+			if got := strings.Contains(err.Error(), resolved) && strings.Contains(err.Error(), "节点域名解析"); got != tc.want {
+				t.Fatalf("resolved-address advice = %t, want %t: %v", got, tc.want, err)
+			}
+		})
 	}
 }

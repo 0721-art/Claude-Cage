@@ -1,6 +1,5 @@
 import Cocoa
 import LocalAuthentication
-import CryptoKit
 import WebKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -67,10 +66,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                   let command = request["command"], let cwd = request["cwd"], let project = request["project"] else { exit(1) }
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
-            let reference = SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
             let alert = NSAlert()
             alert.messageText = "允许 Codex 为这条命令使用网络？"
-            alert.informativeText = "项目「\(URL(fileURLWithPath: project).lastPathComponent)」。本次命令及其子进程可监听端口、连接网络。请核对完整命令及工作目录。请求编号 \(reference)"
+            alert.informativeText = "项目「\(URL(fileURLWithPath: project).lastPathComponent)」。选择「允许一次」仅放行本条命令；选择「本会话始终允许」将放行当前 Codex 会话期间后续项目内命令的网络访问。"
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 165))
             scroll.hasVerticalScroller = true
             let details = NSTextView(frame: scroll.contentView.bounds)
@@ -81,11 +79,23 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             details.string = "工作目录　\(cwd)\n\n\(command)"
             scroll.documentView = details
             alert.accessoryView = scroll
-            alert.addButton(withTitle: "取消")
-            alert.addButton(withTitle: "验证并允许一次")
+            let allowOnce = alert.addButton(withTitle: "允许一次")
+            let allowSession = alert.addButton(withTitle: "本会话始终允许")
+            let cancel = alert.addButton(withTitle: "取消")
+            allowOnce.keyEquivalent = ""
+            allowSession.keyEquivalent = ""
+            cancel.keyEquivalent = "\u{1b}"
             app.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertSecondButtonReturn else { exit(1) }
-            verifyCodexDecision("允许项目「\(URL(fileURLWithPath: project).lastPathComponent)」的 Codex 命令使用网络一次。请核对刚才查看的请求编号 \(reference)。")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                FileHandle.standardOutput.write(Data("once\n".utf8))
+                exit(0)
+            case .alertSecondButtonReturn:
+                FileHandle.standardOutput.write(Data("session\n".utf8))
+                exit(0)
+            default:
+                exit(1)
+            }
         }
         if args.first == "--confirm-codex-app" {
             guard args.count == 4, ["once", "always"].contains(args[3]) else { exit(1) }
@@ -596,6 +606,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             switch body["kind"] as? String {
             case "source": path = "commits/main"
             case "releases": path = "releases"
+            case "proxy-migration": path = "blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5"
             default: replyHandler(nil,"未知的项目页面"); return
             }
             let opened = NSWorkspace.shared.open(URL(string: "https://github.com/Lee-xeo/Claude-Cage/" + path)!)
@@ -701,16 +712,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 }
                 replyHandler(["png":png.base64EncodedString()],nil)
             } else { replyHandler(["text":board.string(forType:.string) ?? ""],nil) }
-        case "chooseGuestMedia":
-            guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
-            panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
-            panel.title = CageLanguage.text("选择 Apple 恢复镜像"); nativeFilePanelOpen = true
-            panel.beginSheetModal(for: window) { response in
-                self.nativeFilePanelOpen = false
-                replyHandler(response == .OK ? (panel.url?.path ?? "") : "", nil)
-            }
         case "chooseUploadFiles":
             guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSOpenPanel()
