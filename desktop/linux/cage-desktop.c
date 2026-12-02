@@ -1103,7 +1103,8 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
         const char *uri = !strcmp(kind, "source") ? "https://github.com/Lee-xeo/Claude-Cage/commits/main"
-            : !strcmp(kind, "releases") ? "https://github.com/Lee-xeo/Claude-Cage/releases" : NULL;
+            : !strcmp(kind, "releases") ? "https://github.com/Lee-xeo/Claude-Cage/releases"
+            : !strcmp(kind, "proxy-migration") ? "https://github.com/Lee-xeo/Claude-Cage/blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5" : NULL;
         if (!uri) reply_error(reply, "未知的项目页面");
         else {
             GError *error = NULL;
@@ -1673,6 +1674,9 @@ static void update_menu(void) {
 }
 static void create_window(void) {
     app.window = gtk_application_window_new(app.application);
+    /* The layout owns its menu bar. Global menu modules may publish it back
+     * to GtkApplication; rendering that model again recurses on Wayland. */
+    gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(app.window), FALSE);
     gtk_window_set_title(GTK_WINDOW(app.window), "Cage");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 850);
     gtk_widget_set_size_request(app.window, 820, 580);
