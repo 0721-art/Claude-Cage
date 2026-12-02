@@ -120,7 +120,8 @@ func TestCoreLogNamesTheStepADialStoppedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	readyID := s.Sources[len(cases)].Nodes[0].ID
-	s.Selected, s.Port = nodes[0], freeLocalPort(t, false)
+	mixedPort, releasePort := reserveTestMixedPort(t)
+	s.Selected, s.Port = nodes[0], mixedPort
 	prepareCoreSocket(t, profile)
 	raw, err := s.Runtime(profile)
 	if err != nil {
@@ -153,6 +154,7 @@ func TestCoreLogNamesTheStepADialStoppedAt(t *testing.T) {
 	output := CoreLogStream(store, profile, "warn")
 	cmd := exec.Command(core, "-d", Dir(profile), "-f", path)
 	cmd.Env, cmd.Stdout, cmd.Stderr = coreEnvironment(Dir(profile)), output, output
+	releasePort()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
