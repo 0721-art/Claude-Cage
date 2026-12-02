@@ -156,11 +156,7 @@ func TestCoreCarriesEveryProtocol(t *testing.T) {
 	var reservations []func()
 	listeners := []map[string]any{}
 	for _, c := range protocolCases {
-		port, release, err := reserveMixedPort()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(release)
+		port, release := reserveTestMixedPort(t)
 		reservations = append(reservations, release)
 		ports[c.name] = port
 		listener := map[string]any{}
