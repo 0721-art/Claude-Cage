@@ -82,8 +82,5 @@ export const dnsPresets = [
 export function showAlternativeDNSHint(result) {
   if (!result || result.ok || result.node_failure) return false;
   const endpoints = result.endpoints || [];
-  if (!endpoints.every(e => e.status === "connection" && e.detail === "tls")) return false;
-  const hosts = endpoints.map(e => e.host);
-  return hosts.some(h => ["1.1.1.1", "cloudflare-dns.com"].includes(h)) &&
-    hosts.some(h => ["8.8.8.8", "dns.google"].includes(h));
+  return endpoints.length >= 2 && endpoints.every(e => e.status === "connection" && e.detail === "tls");
 }

@@ -104,8 +104,8 @@ test("dnsEndpointStatusText formats every status and localizes cleanly across al
   }
 });
 
-test("alternative DNS hint distinguishes two providers failing TLS from node failures", () => {
-  const endpoints = ["1.1.1.1", "8.8.8.8"].map(host => ({host, status: "connection", detail: "tls"}));
+test("alternative DNS hint is shown when at least two endpoints fail TLS and the node is fine", () => {
+  const endpoints = ["203.0.113.1", "203.0.113.2"].map(host => ({host, status: "connection", detail: "tls"}));
   assert.equal(showAlternativeDNSHint({endpoints}), true);
   assert.equal(showAlternativeDNSHint({endpoints: endpoints.slice(0, 1)}), false);
   assert.equal(showAlternativeDNSHint({endpoints, node_failure: "unreachable"}), false);
