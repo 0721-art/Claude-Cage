@@ -1106,6 +1106,13 @@ button.large {
   flex: 1;
   max-width: 55%;
 }
+/* Footer buttons sit at the end edge; a note, when present, stays at the start. */
+.modal-footer {
+  justify-content: flex-end;
+}
+.modal-footer .save-note {
+  margin-inline-end: auto;
+}
 .modal-body {
   padding: 22px;
   overflow: auto;

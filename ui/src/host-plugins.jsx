@@ -1,3 +1,4 @@
+import { InlineSelect } from "./inline-select";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
@@ -866,10 +867,10 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
               onChange={event => set(item.id, event.target.checked ? "true" : "false")} />
             <span aria-hidden="true" />
           </span>
-          : item.type === "choice" ? <select id={id} disabled={Boolean(busy)} value={value || item.default || ""} onChange={event => set(item.id, event.target.value)}>
+          : item.type === "choice" ? <InlineSelect id={id} aria-label={item.title} disabled={Boolean(busy)} value={value || item.default || ""} onValueChange={next => set(item.id, next)}>
             {!item.default && <option value="">{tr("未选择")}</option>}
             {(item.choices || []).map(choice => <option key={choice} value={choice}>{choice}</option>)}
-          </select>
+          </InlineSelect>
           : <input id={id} type="text" spellCheck={false} maxLength={8192} disabled={Boolean(busy)} value={value} placeholder={item.default || ""}
             onChange={event => set(item.id, event.target.value)} />}
         </div>;
