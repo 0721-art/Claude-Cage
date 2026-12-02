@@ -72,7 +72,7 @@ import {
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
-import { SafetyPanel } from "./safety";
+import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
 import { networkState, isGuestLocalURL } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
@@ -2328,7 +2328,9 @@ function App() {
                         ? localizeBackendMessage(status.job.message, tr)
                         : !status.ready
                           ? status.environment_update_error || "浏览器连接尚未就绪，可以恢复连接或继续使用终端。"
-                          : tr("{0}。终端与本地文件仍可使用。", tr(network.label))} />
+                          : status.network_interruption && !status.network_paused
+                            ? interruptionReason(status.network_interruption, tr)
+                            : tr("{0}。终端与本地文件仍可使用。", tr(network.label))} />
                     </p>
                   )}
                   {!running && (setupProxy || !projects.length) && (
