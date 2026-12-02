@@ -135,6 +135,7 @@ try {
         Invoke-BuildTool 'node' @('scripts/test-proxy-core.mjs', (Join-Path $repository '_output/windows-amd64/app/resources/mihomo.exe'))
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/driver/qemu', '-run', 'Test(WindowsFirmwareArgument|WindowsPackagedFirmwareBeatsOldUserCopy|WHPXQEMU64Features|WindowsCPUResolution|QemuExecutionErrorWindows)$')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/hostagent', '-run', '^TestResourceProbeCommand$')
+        Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/instance')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/networks/usernet', '-run', 'TestNetstackWindowsNativeSocketPaths')
         Invoke-BuildTool 'go' @('vet', './cmd/cage', './internal/cage', './internal/workbench', './internal/appupdate', './internal/host')
     }
