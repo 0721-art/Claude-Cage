@@ -63,6 +63,10 @@ func storageRecoveryRoute(r *http.Request) bool {
 		return true
 	}
 	if r.Method == http.MethodGet {
+		// Receipts are in-memory host state, including while recovering storage.
+		if strings.HasPrefix(path, "/api/agent/jobs/") {
+			return true
+		}
 		switch path {
 		case "/api/status", "/api/settings", "/api/appearance", "/api/favorites", "/api/proxy", "/api/agent/routes", "/api/environment/storage", "/api/environment/initialization", "/api/environment/device-reset":
 			return true

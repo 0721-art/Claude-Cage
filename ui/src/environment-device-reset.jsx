@@ -90,6 +90,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     wasJobRunning.current = running;
   }, [status.job?.running, hostnameJob, hostnameJobId, load]);
 
+  const quickRetention = tr("快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。");
   const storageRecovery = Boolean(status.storage_recovery?.required);
   const busy = loading || working || generating || Boolean(status.job?.running) || Boolean(hostnameJobId) || Boolean(maintenance.job?.running);
   const canRenameHostname = info?.can_rename_hostname && status.ready && !isRemoteClient();
@@ -180,9 +181,10 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     lines.push(translate("宿主机项目文件夹、代理订阅、节点配置与密码保险箱不会受到影响。"));
     if (irreversible) {
       lines.push(translate("你已勾选「彻底清理旧数据（不可恢复）」：新环境验证就绪后将立即永久删除旧数据以释放磁盘空间，无法回滚。"));
-    } else {
+    } else if (isRebuild) {
       lines.push(translate("旧环境或已清理资料会移入受控归档，确认新环境正常前可随时回滚。"));
     }
+    if (!isRebuild) lines.push(quickRetention);
     const confirmed = await onConfirm({
       title,
       body: lines.join("\n"),
@@ -548,7 +550,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             <span>
               <strong>{tr("彻底清理旧数据（不可恢复）")}</strong>
               <small>
-                {tr("默认保留旧环境归档或恢复批次以便随时回滚；勾选后仅在新环境验证就绪后立即删除旧数据释放空间，失败会自动回滚。")}
+                {mode === "quick" ? quickRetention : tr("默认保留旧环境归档或恢复批次以便随时回滚；勾选后仅在新环境验证就绪后立即删除旧数据释放空间，失败会自动回滚。")}
               </small>
             </span>
           </label>
@@ -583,7 +585,14 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </p>
           )}
 
-          {info.last_result && !maintenance.job?.running && !maintenance.job?.error && !(info.last_result.irreversible && info.last_result.archive_id) && (
+          {info.last_result?.batch_state === "retained" && (
+            <p role="status">{tr("旧资料已保留在恢复批次 {0} 中。", info.last_result.batch_id)}</p>
+          )}
+          {info.last_result?.batch_state === "cleanup_unconfirmed" && (
+            <p role="alert">{tr("删除未完成")} · {info.last_result.batch_id}</p>
+          )}
+          {info.last_result?.batch_state === "deleted" && <p role="status">{tr("已删除恢复批次。")}</p>}
+          {Boolean(info.last_result?.completed_at) && !maintenance.job?.running && !maintenance.job?.error && !(info.last_result.irreversible && info.last_result.archive_id) && (
             <div role="status" className="cache-result" aria-label={tr("最近一次换机摘要")}>
               <strong>
                 {info.last_result.mode === "rebuild"

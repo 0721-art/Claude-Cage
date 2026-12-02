@@ -3657,5 +3657,8 @@
   "来自插件页面": "Depuis la page du module",
   "参数": "Paramètres",
   "无参数": "Aucun paramètre",
-  "允许一次": "Autoriser une fois"
+  "允许一次": "Autoriser une fois",
+  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "Le mode rapide conserve d’abord les données sélectionnées. Le lot de restauration est supprimé uniquement si la vérification de l’environnement réussit et que le nettoyage définitif a été sélectionné.",
+  "旧资料已保留在恢复批次 {0} 中。": "Les anciennes données sont conservées dans le lot de restauration {0}.",
+  "已删除恢复批次。": "Le lot de restauration a été supprimé."
 }

@@ -641,3 +641,112 @@ func TestContainerRebuildPreservesDataOnValidationOrCleanupFailure(t *testing.T)
 		})
 	}
 }
+
+func TestQuickMaintenanceRetainsBackupUntilVerified(t *testing.T) {
+	const id = "11223344556677889900aabbccddeeff"
+	for _, tc := range []struct {
+		name      string
+		remove    bool
+		failure   string
+		wantState string
+	}{
+		{"keep", false, "", "retained"},
+		{"confirmed cleanup", true, "", "deleted"},
+		{"validation failed", true, "validation", "retained"},
+		{"canceled during validation", true, "canceled", "retained"},
+		{"partial staging", true, "partial", "retained"},
+		{"cleanup rejected", true, "cleanup", "cleanup_unconfirmed"},
+		{"wrong cleanup receipt", true, "wrong receipt", "cleanup_unconfirmed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s.lifeContext, s.lifeCancel = ctx, cancel
+			ref := filepath.Join(t.TempDir(), "sample-backup")
+			verified := false
+			deleteCalls := 0
+			s.deviceReset.currentLima = func(context.Context, string) (vm.IdentityInfo, error) { return vm.IdentityInfo{}, nil }
+			s.deviceReset.rotateLima = func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error) {
+				return nil, false, nil
+			}
+			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.startEnv = func(bool) error {
+				if tc.failure == "validation" {
+					return networkCheckError{errors.New("not verified")}
+				}
+				if tc.failure == "canceled" {
+					cancel()
+					return nil
+				}
+				verified = true
+				return nil
+			}
+			s.deviceReset.runGuestReset = func(_ context.Context, request map[string]any) ([]byte, error) {
+				switch request["action"] {
+				case "inspect":
+					return []byte(`{"version":1}`), nil
+				case "reset":
+					if request["irreversible"] != false {
+						t.Fatal("staging must keep a restorable copy")
+					}
+					if err := os.WriteFile(ref, []byte("old user data"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					status := "ok"
+					if tc.failure == "partial" {
+						status = "partial"
+					}
+					return json.Marshal(guestResetActionResponse{Status: status, BatchID: id})
+				case "delete_batch":
+					deleteCalls++
+					if !tc.remove || !verified || request["batch"] != id {
+						t.Fatalf("unauthorized or early cleanup: %v", request)
+					}
+					if tc.failure == "cleanup" {
+						return nil, errors.New("cleanup failed")
+					}
+					if tc.failure == "wrong receipt" {
+						return []byte(`{"status":"ok","batch_id":"unrelated"}`), nil
+					}
+					if err := os.Remove(ref); err != nil {
+						t.Fatal(err)
+					}
+					return json.Marshal(guestResetActionResponse{Status: "ok", BatchID: id})
+				default:
+					t.Fatalf("unexpected action: %v", request["action"])
+					return nil, nil
+				}
+			}
+			err := s.executeQuickDeviceReset([]string{"editor_state"}, tc.remove)
+			if (err != nil) != (tc.failure != "") {
+				t.Fatalf("wrong terminal error: %v", err)
+			}
+			result := s.loadLastDeviceResetResult()
+			if result == nil || result.BatchState != tc.wantState {
+				t.Fatalf("result: %+v", result)
+			}
+			if tc.wantState == "deleted" {
+				if deleteCalls != 1 || result.BatchID != "" || !result.Irreversible {
+					t.Fatalf("cleanup not acknowledged: %+v", result)
+				}
+				if _, err := os.Stat(ref); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("acknowledged deletion left data")
+				}
+			} else {
+				if result.BatchID != id || result.Irreversible {
+					t.Fatalf("backup reference lost: %+v", result)
+				}
+				if data, err := os.ReadFile(ref); err != nil || string(data) != "old user data" {
+					t.Fatalf("backup: %q, %v", data, err)
+				}
+				if tc.wantState == "retained" && deleteCalls != 0 {
+					t.Fatal("premature cleanup")
+				}
+			}
+			if (result.CompletedAt != 0) != (err == nil) {
+				t.Fatalf("false completion marker: %+v", result)
+			}
+		})
+	}
+}

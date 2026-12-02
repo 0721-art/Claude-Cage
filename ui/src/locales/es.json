@@ -3657,5 +3657,8 @@
   "来自插件页面": "Desde la página del complemento",
   "参数": "Parámetros",
   "无参数": "Sin parámetros",
-  "允许一次": "Permitir una vez"
+  "允许一次": "Permitir una vez",
+  "快速模式会先保留所选资料。只有环境验证成功且勾选了彻底清理，才会删除恢复批次。": "El modo rápido guarda primero los datos seleccionados. El lote de recuperación solo se elimina si el entorno supera la verificación y se ha seleccionado la limpieza definitiva.",
+  "旧资料已保留在恢复批次 {0} 中。": "Los datos anteriores se han guardado en el lote de recuperación {0}.",
+  "已删除恢复批次。": "Se ha eliminado el lote de recuperación."
 }
