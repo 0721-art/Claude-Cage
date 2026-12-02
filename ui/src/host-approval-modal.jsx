@@ -278,6 +278,13 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
             </div>
           )}
 
+          {item.options && (
+            <div className="host-approval-code-card">
+              <div className="host-approval-code-bar"><span className="host-approval-code-label">{tr("参数")}</span></div>
+              <pre className="host-approval-code"><code>{item.options}</code></pre>
+            </div>
+          )}
+
           <p className="host-approval-note">
             <ShieldAlert size={14} aria-hidden="true" />
             <span>{modalSecurityNote(item, tr)} {!item.force_ask && <>{tr("始终允许")} · {alwaysTooltip(item, tr)}</>}</span>

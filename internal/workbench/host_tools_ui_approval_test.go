@@ -31,7 +31,7 @@ func TestHostApprovalPrefersUIAndFallsBackToNative(t *testing.T) {
 		return desktop.Once, true
 	}
 
-	req := hostbridge.CommandRequest{Command: "wc -c", Stdin: "sample input", Dir: "/p/game", Project: "/p/game", Shell: "zsh"}
+	req := hostbridge.CommandRequest{Command: "wc -c", Stdin: "sample input", Env: map[string]string{"LANG": "fr_FR.UTF-8"}, TimeoutSeconds: 45, Background: true, Dir: "/p/game", Project: "/p/game", Shell: "zsh"}
 
 	// Without any UI subscriber, falls back immediately to the native dialog.
 	if err := approvals.approve(context.Background(), req); err != nil {
@@ -57,6 +57,14 @@ func TestHostApprovalPrefersUIAndFallsBackToNative(t *testing.T) {
 		}
 		if ev.request.Kind != "command" || ev.request.Target != "local" || ev.request.Command != req.Command || ev.request.Stdin != req.Stdin || ev.request.ProjectGrant || !slices.Equal(ev.request.Permissions, hostCommandsPermissions) || ev.request.Dir != req.Dir || ev.request.Shell != "zsh" || ev.request.ProjectName != "game" {
 			t.Fatalf("unexpected request payload: %+v", ev.request)
+		}
+		var options struct {
+			Env            map[string]string `json:"env"`
+			Background     bool              `json:"background"`
+			TimeoutSeconds int               `json:"timeout_seconds"`
+		}
+		if err := json.Unmarshal([]byte(ev.request.Options), &options); err != nil || !options.Background || options.TimeoutSeconds != 45 || options.Env["LANG"] != "fr_FR.UTF-8" {
+			t.Fatalf("unexpected command options: %q (%v)", ev.request.Options, err)
 		}
 		if err := broker.respond(ev.request.ID, desktop.Once); err != nil {
 			t.Fatalf("respond failed: %v", err)

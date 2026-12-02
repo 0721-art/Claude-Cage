@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -52,13 +53,6 @@ func newHostApprovals() *hostApprovals {
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
-	prompt := remoteApprovalPrompt{
-		Kind:    "command",
-		Project: request.Project,
-		Dir:     request.Dir,
-		Shell:   request.Shell,
-		Command: hostCommandApprovalText(request),
-	}
 	if !a.allowAnyDir && a.checkProject != nil {
 		if err := a.checkProject(request.Project); err != nil {
 			return err
@@ -82,10 +76,31 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		grantKey = hostGrantProject + request.Project
 		grantPerms = []string{"commands"}
 	}
-	prompt.ProjectGrant = grantKey != hostGrantPlugin+hostCommandsPlugin
+	options := ""
+	if len(request.Env) != 0 || request.Background || request.TimeoutSeconds > 0 {
+		fields := struct {
+			Env            map[string]string `json:"env,omitempty"`
+			Background     bool              `json:"background,omitempty"`
+			TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+		}{request.Env, request.Background, request.TimeoutSeconds}
+		encoded, err := json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			return err
+		}
+		options = string(encoded)
+	}
+	prompt := remoteApprovalPrompt{
+		Kind:         "command",
+		Project:      request.Project,
+		Dir:          request.Dir,
+		Shell:        request.Shell,
+		Command:      hostCommandApprovalText(request, options),
+		ProjectGrant: grantKey != hostGrantPlugin+hostCommandsPlugin,
+	}
 	uiReq := uiApprovalRequest{
 		ProjectGrant: prompt.ProjectGrant,
 		Stdin:        request.Stdin,
+		Options:      options,
 		Kind:         "command",
 		Target:       "local",
 		Project:      request.Project,
@@ -95,10 +110,10 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		Command:      request.Command,
 		Permissions:  grantPerms,
 	}
-	shown := request.Command + request.Dir + request.Shell + request.Stdin
+	shown := prompt.Command + request.Dir + request.Shell + request.Project
 	length := len(prompt.Command)
 	err := a.decideWithRequest(ctx, grantKey, grantPerms, shown, length,
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt, uiReq, false)
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, prompt.Command, a.allowAnyDir), prompt, uiReq, false)
 	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -259,14 +274,18 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 
 // The remote protocol's command field is the complete display text, including
 // stdin, so previous desktop clients can show everything before approval.
-func hostCommandApprovalText(request hostbridge.CommandRequest) string {
-	if request.Stdin == "" {
-		return request.Command
+func hostCommandApprovalText(request hostbridge.CommandRequest, options string) string {
+	body := request.Command
+	if request.Stdin != "" {
+		body += "\n\n标准输入\n" + request.Stdin
 	}
-	return request.Command + "\n\n标准输入\n" + request.Stdin
+	if options != "" {
+		body += "\n\n运行选项\n" + options
+	}
+	return body
 }
 
-func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) string {
+func hostApprovalMessage(request hostbridge.CommandRequest, body string, computerWide bool) string {
 	var header strings.Builder
 	if request.Project != "" {
 		header.WriteString("项目「" + filepath.Base(request.Project) + "」\n")
@@ -279,5 +298,5 @@ func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) s
 	if computerWide || request.Project == "" {
 		footer = "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。「始终允许」会记住对主机模式插件（命令与本地文件）的授权，以后不再询问；可以在插件页随时撤销。"
 	}
-	return header.String() + "\n\n" + hostCommandApprovalText(request) + footer
+	return header.String() + "\n\n" + body + footer
 }

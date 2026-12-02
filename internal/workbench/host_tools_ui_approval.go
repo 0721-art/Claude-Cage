@@ -34,6 +34,7 @@ type uiApprovalRequest struct {
 	ProjectName  string   `json:"project_name,omitempty"`
 	Dir          string   `json:"dir,omitempty"`
 	Shell        string   `json:"shell,omitempty"`
+	Options      string   `json:"options,omitempty"`
 	Stdin        string   `json:"stdin,omitempty"`
 	ProjectGrant bool     `json:"project_grant,omitempty"`
 	Command      string   `json:"command,omitempty"`
