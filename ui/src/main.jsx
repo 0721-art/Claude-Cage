@@ -2328,7 +2328,11 @@ function App() {
                           ? tr("为 Claude 准备独立工作区")
                           : "Claude Cage"}
                   </h1>
-                  {(busy || (running && (!status.ready || network.mode !== "open"))) && (
+                  {/* One line under the title holds the job or connection
+                      state, or else the steps while the environment is
+                      stopped, so starting does not move the card. */}
+                  <div className="welcome-status">
+                  {busy || (running && (!status.ready || network.mode !== "open")) ? (
                     <p className="welcome-subtitle">
                       <SafetyMessage message={busy
                         ? localizeBackendMessage(status.job.message, tr)
@@ -2338,8 +2342,7 @@ function App() {
                             ? interruptionReason(status.network_interruption, tr)
                             : tr("{0}。终端与本地文件仍可使用。", tr(network.label))} />
                     </p>
-                  )}
-                  {!running && (setupProxy || !projects.length) && (
+                  ) : !running && (setupProxy || !projects.length) && (
                     <ol className="onboarding-steps" aria-label={tr("开始使用 Cage")}>
                       {["配置代理", "启动环境", "开始工作"].map(
                         (label, index) => (
@@ -2358,6 +2361,7 @@ function App() {
                       )}
                     </ol>
                   )}
+                  </div>
                   <div className="start-project-box">
                     <div className="start-project-row">
                       <div className="environment-summary">
@@ -2470,6 +2474,9 @@ function App() {
                     <div className="start-error" role="alert">
                       <strong>{status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成")}</strong>
                       <p><SafetyMessage message={status.job.error} /></p>
+                      {running && status.job.error.includes("客机磁盘空间不足") && (
+                        <button onClick={() => openSettings("project")}>{tr("查看客机磁盘用量")}</button>
+                      )}
                       {status.can_restore && (
                         <button
                           className="text-button"
@@ -2536,25 +2543,28 @@ function App() {
               key={`speed:${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
               enabled={running && !busy && !connectionError && windowVisible}
             />
-            <span className="status-spacer" />
+            {/* Messages sit in the free space and grow toward the start, so the
+                clock and controls after them keep their place as text changes. */}
+            <span className="status-spacer">
+              <span className={`status-feedback${toast && toastTone ? ` ${toastTone}` : ""}`} role="status">
+                <SafetyMessage message={toast ||
+                  (busy
+                    ? status.job.message
+                    : running
+                      ? status.ready
+                        ? isRemoteClient() ? "文件保存在云端" : ""
+                        : "环境运行中 · 浏览器待恢复"
+                      : "")} />
+              </span>
+              {status.job?.log && (
+                <button title={tr("操作详情")} onClick={() => setDetails(true)}>
+                  <MoreHorizontal size={15} />
+                </button>
+              )}
+            </span>
             <MicrophoneIndicator mic={mic} />
             <AudioControls audio={audio} />
             <EnvironmentClock timezone={settings.timezone} clock12Hour={settings.clock_12_hour} />
-            <span className={`status-feedback${toast && toastTone ? ` ${toastTone}` : ""}`} role="status">
-              <SafetyMessage message={toast ||
-                (busy
-                  ? status.job.message
-                  : running
-                    ? status.ready
-                      ? isRemoteClient() ? "文件保存在云端" : ""
-                      : "环境运行中 · 浏览器待恢复"
-                    : "")} />
-            </span>
-            {status.job?.log && (
-              <button title={tr("操作详情")} onClick={() => setDetails(true)}>
-                <MoreHorizontal size={15} />
-              </button>
-            )}
             {(running || busy) && (
               <button
                 onClick={stop}
