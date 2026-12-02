@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { isRemoteClient } from "./client-context.mjs";
+import { clientStorageKey, isRemoteClient } from "./client-context.mjs";
 import { InlineSelect } from "./inline-select";
 import { SafetyMessage } from "./safety-message";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
+import { useMaintenanceJob } from "./use-maintenance-job";
 import "./environment-device-reset.css";
 
 const customTextFields = [
@@ -43,12 +44,18 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
   const [irreversible, setIrreversible] = useState(false);
   const [customProfile, setCustomProfile] = useState({});
   const wasJobRunning = useRef(false);
+  const pendingLoad = useRef(null);
+  useEffect(() => () => pendingLoad.current?.abort(), []);
 
   const load = useCallback(async () => {
+    pendingLoad.current?.abort();
+    const controller = new AbortController();
+    pendingLoad.current = controller;
     setLoading(true);
     setError("");
     try {
-      const next = await api("/environment/device-reset");
+      const next = await api("/environment/device-reset", undefined, "GET", {}, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setInfo(next);
       setItemsInitialized((initialized) => {
         if (!initialized && Array.isArray(next.targets)) {
@@ -58,11 +65,18 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
         return initialized;
       });
     } catch (failure) {
-      setError(failure.message);
+      if (!controller.signal.aborted) setError(failure.message);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, []);
+
+  const currentMaintenance = ["device-reset", "device-reset-restore"].includes(status.job?.kind) ? status.job : null;
+  const maintenance = useMaintenanceJob(clientStorageKey("cage-maintenance-job"), currentMaintenance);
+  const finishedID = maintenance.job && !maintenance.job.running ? maintenance.job.id : "";
+  useEffect(() => {
+    if (finishedID) void load();
+  }, [finishedID, load]);
 
   const hostnameJob = status.job?.kind === "guest-hostname" ? status.job : null;
   useEffect(() => {
@@ -77,7 +91,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
   }, [status.job?.running, hostnameJob, hostnameJobId, load]);
 
   const storageRecovery = Boolean(status.storage_recovery?.required);
-  const busy = loading || working || generating || Boolean(status.job?.running) || Boolean(hostnameJobId);
+  const busy = loading || working || generating || Boolean(status.job?.running) || Boolean(hostnameJobId) || Boolean(maintenance.job?.running);
   const canRenameHostname = info?.can_rename_hostname && status.ready && !isRemoteClient();
   const hostnameRecovery = info?.hostname_recovery_required && !isRemoteClient();
   const currentHostname = info?.current?.hostname || "";
@@ -194,10 +208,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
         payload.custom_profile = customProfile;
       }
       const result = await api("/environment/device-reset/execute", payload);
-      if (result && !result.running) {
-        await load();
-      }
-      setNotice(tr("换机任务已提交，请在下方查看实时进度。"));
+      maintenance.accept(result);
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -220,10 +231,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     try {
       const res = await api("/environment/device-reset/restore", { kind, id });
       if (kind === "archive") {
-        setNotice(tr("旧环境回滚任务已启动。"));
-        if (res && !res.running) {
-          await load();
-        }
+        maintenance.accept(res);
       } else {
         setNotice(res?.status === "partial" ? tr("部分资料已恢复，原位置已有新数据的项目已保留。") : tr("已恢复这批重置前的数据。"));
         await load();
@@ -562,15 +570,12 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </button>
           </div>
 
-          {error && (
-            <p role="alert" className="error-message">
-              <SafetyMessage message={tr(error)} />
-            </p>
-          )}
-          {status.job?.running && (status.job.kind === "device-reset" || status.job.kind === "device-reset-restore") && (
-            <p role="status" className="field-help">
-              {status.job.message}
-            </p>
+          {maintenance.job && (
+            <div className="cache-result" role={maintenance.job.error ? "alert" : "status"}>
+              {maintenance.job.running && <progress aria-label={tr("正在处理…")} />}
+              <strong><SafetyMessage message={maintenance.job.message || (maintenance.job.running ? "正在处理…" : maintenance.job.canceled ? "操作已取消" : "已完成")} /></strong>
+              {maintenance.job.error && <p><SafetyMessage message={maintenance.job.error} /></p>}
+            </div>
           )}
           {notice && (
             <p role="status" className="field-help">
@@ -578,7 +583,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
             </p>
           )}
 
-          {info.last_result && (
+          {info.last_result && !maintenance.job?.running && !maintenance.job?.error && !(info.last_result.irreversible && info.last_result.archive_id) && (
             <div role="status" className="cache-result" aria-label={tr("最近一次换机摘要")}>
               <strong>
                 {info.last_result.mode === "rebuild"
@@ -627,11 +632,11 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <div className="setting-summary-row" key={archive.id}>
                   <span>
                     {new Date(archive.created_at * 1000).toLocaleString(activeInterfaceLanguage())} · {archive.previous_hostname || archive.id} ·{" "}
-                    {formatBytes(archive.bytes)}
+                    {archive.state === "deleting" ? tr("删除未完成") : formatBytes(archive.bytes)}
                   </span>
                   <span className="device-reset-archive-actions">
                     <button
-                      disabled={busy || storageRecovery}
+                      disabled={busy || storageRecovery || archive.state === "deleting"}
                       onClick={() => restoreRecord("archive", archive.id, archive.previous_hostname || archive.id)}
                     >
                       {tr("回滚到此旧机")}
@@ -665,6 +670,12 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
           )}
         </>
       )}
+      {!info?.supported && maintenance.job && (
+        <p role={maintenance.job.error ? "alert" : "status"}>
+          <SafetyMessage message={maintenance.job.error || maintenance.job.message || "正在处理…"} />
+        </p>
+      )}
+      {(error || maintenance.readError) && <p role="alert" className="error-message"><SafetyMessage message={error || maintenance.readError} /></p>}
     </section>
   );
 }

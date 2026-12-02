@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -534,5 +536,108 @@ func TestDeviceResetStatusPreviewAndDeleteArchive(t *testing.T) {
 	}
 	if len(s.listDeviceResetArchives()) != 0 {
 		t.Fatal("archive still present after delete-archive")
+	}
+}
+
+func TestRebuildValidationFailureKeepsOriginalDisk(t *testing.T) {
+	for _, irreversible := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cleanup-%t", irreversible), func(t *testing.T) {
+			s := testServer(t)
+			_, instance, _ := seedFakeLimaEnvironment(t, s.profile, "LOCAL-TEST")
+			marker := filepath.Join(instance, "marker.txt")
+			old, err := os.ReadFile(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.startEnv = func(bool) error { return networkCheckError{errors.New("validation incomplete")} }
+			err = s.executeRebuildDeviceReset(guestprofile.Options{}, irreversible)
+			if err == nil || !strings.Contains(err.Error(), "回滚") {
+				t.Fatalf("unexpected outcome: %v", err)
+			}
+			restored, err := os.ReadFile(marker)
+			if err != nil || string(restored) != string(old) || s.loadLastDeviceResetResult() != nil {
+				t.Fatalf("original disk or terminal result changed: %q %v", restored, err)
+			}
+		})
+	}
+}
+
+type maintenanceTestContainer struct {
+	active, archived string
+	cleanupFailure   bool
+}
+
+func (c *maintenanceTestContainer) ArchiveCurrent(context.Context, string) (string, error) {
+	c.archived, c.active = c.active, ""
+	return "archive", nil
+}
+func (c *maintenanceTestContainer) PrepareFresh(context.Context, *guestprofile.Profile, *guestidentity.Identity, io.Writer) error {
+	c.active = "new data"
+	return nil
+}
+func (c *maintenanceTestContainer) RestoreArchive(ctx context.Context, _ string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.active, c.archived = c.archived, ""
+	return nil
+}
+func (c *maintenanceTestContainer) DeleteArchive(context.Context, string) error {
+	if c.cleanupFailure {
+		return errors.New("archive busy")
+	}
+	c.archived = ""
+	return nil
+}
+
+func TestContainerRebuildPreservesDataOnValidationOrCleanupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		irreversible, cleanupFailure bool
+	}{
+		{"validation with archive", false, false}, {"validation before cleanup", true, false}, {"cleanup failed", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			env := &maintenanceTestContainer{active: "old data", cleanupFailure: tc.cleanupFailure}
+			manifest := deviceResetArchive{ID: "aa11bb22", State: "staging", RuntimeKind: "container"}
+			dir := filepath.Join(s.deviceResetArchivesRoot(), manifest.ID)
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			s.deviceReset.stopEnv = func() error { return nil }
+			s.deviceReset.startEnv = func(bool) error {
+				if tc.cleanupFailure {
+					return nil
+				}
+				return networkCheckError{errors.New("validation incomplete")}
+			}
+			err := s.executeContainerRebuild(context.Background(), env, &guestprofile.Profile{}, deviceResetSummary{}, dir, manifest, tc.irreversible)
+			if err == nil {
+				t.Fatal("reported success")
+			}
+			result := s.loadLastDeviceResetResult()
+			if !tc.cleanupFailure {
+				if env.active != "old data" || env.archived != "" || result != nil {
+					t.Fatalf("rollback lost data or reported a completed rebuild: %+v, %+v", env, result)
+				}
+				return
+			}
+			archives := s.listDeviceResetArchives()
+			if env.archived != "old data" || env.active != "new data" || len(archives) != 1 || archives[0].State != "deleting" || result == nil || result.ArchiveID != manifest.ID {
+				t.Fatalf("failed cleanup lost its archive reference: %+v, %+v, %+v", env, archives, result)
+			}
+			if err := s.restoreDeviceArchive(manifest.ID); err == nil {
+				t.Fatal("a partially deleted archive was available for restore")
+			}
+			env.cleanupFailure = false
+			if err := removeDeviceArchive(dir, archives[0], func() error { return env.DeleteArchive(context.Background(), manifest.ID) }); err != nil {
+				t.Fatal(err)
+			}
+			if env.archived != "" || len(s.listDeviceResetArchives()) != 0 {
+				t.Fatal("cleanup retry did not finish")
+			}
+		})
 	}
 }
