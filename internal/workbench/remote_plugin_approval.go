@@ -30,16 +30,17 @@ const (
 // the connected desktop client. The client validates all strings locally and
 // formats its own dialog wording with its locally stored host name.
 type remoteApprovalPrompt struct {
-	Kind      string `json:"kind"` // "command" or "tool"
-	Plugin    string `json:"plugin,omitempty"`
-	Tool      string `json:"tool,omitempty"`
-	Project   string `json:"project,omitempty"`
-	Dir       string `json:"dir,omitempty"`
-	Shell     string `json:"shell,omitempty"`
-	Command   string `json:"command,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
-	FromView  bool   `json:"from_view,omitempty"`
-	ForceAsk  bool   `json:"force_ask,omitempty"`
+	Kind         string `json:"kind"` // "command" or "tool"
+	Plugin       string `json:"plugin,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Project      string `json:"project,omitempty"`
+	Dir          string `json:"dir,omitempty"`
+	Shell        string `json:"shell,omitempty"`
+	Command      string `json:"command,omitempty"`
+	Arguments    string `json:"arguments,omitempty"`
+	FromView     bool   `json:"from_view,omitempty"`
+	ProjectGrant bool   `json:"project_grant,omitempty"`
+	ForceAsk     bool   `json:"force_ask,omitempty"`
 }
 
 type approvalFrame struct {
@@ -424,7 +425,11 @@ func remoteApprovalUIRequest(hostName string, p remoteApprovalPrompt) uiApproval
 	}
 	if p.Kind == "command" {
 		req.ProjectName = approvalProjectName(p.Project)
-		req.Permissions = []string{"commands"}
+		req.ProjectGrant = p.ProjectGrant
+		req.Permissions = hostCommandsPermissions
+		if p.ProjectGrant {
+			req.Permissions = []string{"commands"}
+		}
 	}
 	return req
 }

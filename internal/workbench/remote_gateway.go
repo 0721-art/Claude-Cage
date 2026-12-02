@@ -286,6 +286,12 @@ func (s *Server) routeRemote(w http.ResponseWriter, r *http.Request) bool {
 	} else {
 		session, err = s.remote.manager.Acquire(requestConnection(r))
 	}
+	// The local transport authenticates to its controller on behalf of the
+	// gateway. Check the requesting window before forwarding that credential.
+	if !remote && strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") && r.URL.Path != "/api/host-tools/approvals/channel" && !s.approvalFromWindow(r) {
+		http.Error(w, "请在本机 Cage 窗口处理授权请求", http.StatusForbidden)
+		return true
+	}
 	if remote && (r.URL.Path == "/api/projects/client-share" || r.URL.Path == "/api/host-tools/approvals/channel" || r.URL.Path == "/api/host-tools/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/host-tools/approvals/") || r.URL.Path == "/api/host-tools/client-bridge") {
 		http.NotFound(w, r)
 		return true

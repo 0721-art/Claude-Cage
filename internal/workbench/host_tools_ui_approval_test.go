@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,13 +24,14 @@ func TestHostApprovalPrefersUIAndFallsBackToNative(t *testing.T) {
 
 	var nativeAsked atomic.Int32
 	approvals := newHostApprovals()
+	approvals.allowAnyDir = true
 	approvals.uiAsk = broker.ask
 	approvals.ask = func(context.Context, string, string) (desktop.Scope, bool) {
 		nativeAsked.Add(1)
 		return desktop.Once, true
 	}
 
-	req := hostbridge.CommandRequest{Command: "unity -batchmode", Dir: "/p/game", Project: "/p/game", Shell: "zsh"}
+	req := hostbridge.CommandRequest{Command: "wc -c", Stdin: "sample input", Dir: "/p/game", Project: "/p/game", Shell: "zsh"}
 
 	// Without any UI subscriber, falls back immediately to the native dialog.
 	if err := approvals.approve(context.Background(), req); err != nil {
@@ -53,7 +55,7 @@ func TestHostApprovalPrefersUIAndFallsBackToNative(t *testing.T) {
 		if ev.kind != "request" || ev.request == nil {
 			t.Fatalf("unexpected event: %+v", ev)
 		}
-		if ev.request.Kind != "command" || ev.request.Target != "local" || ev.request.Command != req.Command || ev.request.Dir != req.Dir || ev.request.Shell != "zsh" || ev.request.ProjectName != "game" {
+		if ev.request.Kind != "command" || ev.request.Target != "local" || ev.request.Command != req.Command || ev.request.Stdin != req.Stdin || ev.request.ProjectGrant || !slices.Equal(ev.request.Permissions, hostCommandsPermissions) || ev.request.Dir != req.Dir || ev.request.Shell != "zsh" || ev.request.ProjectName != "game" {
 			t.Fatalf("unexpected request payload: %+v", ev.request)
 		}
 		if err := broker.respond(ev.request.ID, desktop.Once); err != nil {
@@ -158,7 +160,9 @@ func TestUIApprovalBrokerReconnectReplaysAndDisconnectFallsBack(t *testing.T) {
 		resultCh <- approvalReply{scope: scope, answered: ok}
 	}()
 	<-events3
+	_, unsub4 := broker.subscribe()
 	unsub3()
+	unsub4()
 
 	select {
 	case got := <-resultCh:

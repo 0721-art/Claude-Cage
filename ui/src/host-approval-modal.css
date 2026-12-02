@@ -202,6 +202,7 @@
 }
 
 .host-approval-code-card {
+  flex: none;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--chrome);

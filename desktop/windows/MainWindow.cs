@@ -829,7 +829,7 @@ internal sealed class MainWindow : Form
                     if (!TopMost) { TopMost = true; TopMost = false; }
                     BringToFront();
                     Activate();
-                    PublishFocus(true);
+                    PublishVisibility();
                     result = true;
                     break;
                 case "openNotificationSettings":

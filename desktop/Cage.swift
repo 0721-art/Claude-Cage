@@ -833,7 +833,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
             NSApp.activate(ignoringOtherApps: true)
             publishWindowVisibility()
-            publishWindowFocus(true)
             replyHandler(true, nil)
         case "openNotificationSettings":
             if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {

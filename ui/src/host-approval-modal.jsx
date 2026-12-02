@@ -87,7 +87,10 @@ function modalSecurityNote(item, tr) {
 
 function alwaysTooltip(item, tr) {
   if (item.target === "remote_to_local") return tr("仅记住该远程主机对此插件的授权（可在插件页随时撤销）");
-  if (item.kind === "command") return tr("记住该项目，后续不再询问（可在插件页随时撤销）");
+  if (item.kind === "command" && item.project_grant) return tr("记住该项目，后续不再询问（可在插件页随时撤销）");
+  if (item.target === "local" && (item.kind === "command" || item.plugin === "commands")) {
+    return tr("Claude 在本机运行命令、调用软件和读写文件时不再询问，可随时切回每次询问。");
+  }
   return tr("记住该插件，后续不再询问（可在插件页随时撤销）");
 }
 
@@ -227,7 +230,7 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
             </div>
           )}
 
-          {item.kind === "tool" && (permissions.length > 0 || item.from_view) && (
+          {(permissions.length > 0 || item.from_view) && (
             <div className="host-approval-meta">
               {permissions.map((perm) => {
                 const info = permissionMeta[perm];
@@ -268,9 +271,16 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
             )}
           </div>
 
+          {item.stdin && (
+            <div className="host-approval-code-card">
+              <div className="host-approval-code-bar"><span className="host-approval-code-label">stdin</span></div>
+              <pre className="host-approval-code"><code>{item.stdin}</code></pre>
+            </div>
+          )}
+
           <p className="host-approval-note">
             <ShieldAlert size={14} aria-hidden="true" />
-            <span>{modalSecurityNote(item, tr)}</span>
+            <span>{modalSecurityNote(item, tr)} {!item.force_ask && <>{tr("始终允许")} · {alwaysTooltip(item, tr)}</>}</span>
           </p>
 
           {error && (
@@ -340,7 +350,7 @@ export function HostApprovalOverlay({ connectionKey }) {
           return;
         }
         if (!payload?.id) return;
-        setQueue((prev) => upsertApprovalQueue(prev, { ...payload, respondPath: channel.respondPath(payload.id) }));
+        setQueue((prev) => upsertApprovalQueue(prev, { ...payload, channel: channel.key, respondPath: channel.respondPath(payload.id) }));
         if (!focusedIdsRef.current.has(payload.id)) {
           focusedIdsRef.current.add(payload.id);
           if (focusedIdsRef.current.size > 64) {
@@ -360,6 +370,10 @@ export function HostApprovalOverlay({ connectionKey }) {
         if (!payload?.id) return;
         setQueue((prev) => removeApprovalFromQueue(prev, payload.id));
         setSubmittingId((cur) => (cur === payload.id ? "" : cur));
+      });
+      stream.addEventListener("error", () => {
+        // The broker replays its active prompt when the stream reconnects.
+        setQueue((prev) => prev.filter((entry) => entry.channel !== channel.key));
       });
       return stream;
     });
@@ -395,6 +409,7 @@ export function HostApprovalOverlay({ connectionKey }) {
 
   return (
     <HostApprovalModal
+      key={active.id}
       item={active}
       queueCount={queue.length}
       submitting={submittingId === active.id}

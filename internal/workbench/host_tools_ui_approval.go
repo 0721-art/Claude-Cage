@@ -26,23 +26,25 @@ var (
 // plugin tool approval so the trusted Cage desktop window can present a clear,
 // theme-matched confirmation dialog instead of a raw OS alert.
 type uiApprovalRequest struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"`   // "command" or "tool"
-	Target      string   `json:"target"` // "local", "remote", or "remote_to_local"
-	HostName    string   `json:"host_name,omitempty"`
-	Project     string   `json:"project,omitempty"`
-	ProjectName string   `json:"project_name,omitempty"`
-	Dir         string   `json:"dir,omitempty"`
-	Shell       string   `json:"shell,omitempty"`
-	Command     string   `json:"command,omitempty"`
-	Plugin      string   `json:"plugin,omitempty"`
-	Tool        string   `json:"tool,omitempty"`
-	Arguments   string   `json:"arguments,omitempty"`
-	Permissions []string `json:"permissions,omitempty"`
-	FromView    bool     `json:"from_view,omitempty"`
-	ForceAsk    bool     `json:"force_ask,omitempty"`
-	TimeoutSec  int      `json:"timeout_sec"`
-	ExpiresAt   int64    `json:"expires_at"`
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`   // "command" or "tool"
+	Target       string   `json:"target"` // "local", "remote", or "remote_to_local"
+	HostName     string   `json:"host_name,omitempty"`
+	Project      string   `json:"project,omitempty"`
+	ProjectName  string   `json:"project_name,omitempty"`
+	Dir          string   `json:"dir,omitempty"`
+	Shell        string   `json:"shell,omitempty"`
+	Stdin        string   `json:"stdin,omitempty"`
+	ProjectGrant bool     `json:"project_grant,omitempty"`
+	Command      string   `json:"command,omitempty"`
+	Plugin       string   `json:"plugin,omitempty"`
+	Tool         string   `json:"tool,omitempty"`
+	Arguments    string   `json:"arguments,omitempty"`
+	Permissions  []string `json:"permissions,omitempty"`
+	FromView     bool     `json:"from_view,omitempty"`
+	ForceAsk     bool     `json:"force_ask,omitempty"`
+	TimeoutSec   int      `json:"timeout_sec"`
+	ExpiresAt    int64    `json:"expires_at"`
 }
 
 type uiApprovalEvent struct {
@@ -93,9 +95,10 @@ func (b *uiApprovalBroker) subscribe() (<-chan uiApprovalEvent, func()) {
 	if b.subscribers == nil {
 		b.subscribers = map[chan uiApprovalEvent]struct{}{}
 	}
+	if len(b.subscribers) == 0 {
+		b.emptySince = make(chan struct{})
+	}
 	b.subscribers[ch] = struct{}{}
-	// A subscriber is connected again; cancel any pending empty-window signal.
-	b.emptySince = make(chan struct{})
 	if b.active != nil {
 		req := b.active.request
 		ch <- uiApprovalEvent{kind: "request", request: &req}
@@ -170,11 +173,15 @@ func (b *uiApprovalBroker) ask(ctx context.Context, req uiApprovalRequest) (desk
 	defer b.askMu.Unlock()
 
 	if ctx.Err() != nil {
-		return desktop.Deny, false
+		return desktop.Deny, true
 	}
 
 	b.mu.Lock()
-	if b.closed || len(b.subscribers) == 0 {
+	if b.closed {
+		b.mu.Unlock()
+		return desktop.Deny, true
+	}
+	if len(b.subscribers) == 0 {
 		b.mu.Unlock()
 		return desktop.Deny, false
 	}
@@ -229,7 +236,7 @@ func (b *uiApprovalBroker) ask(ctx context.Context, req uiApprovalRequest) (desk
 		select {
 		case scope, ok := <-pending.reply:
 			if !ok {
-				return desktop.Deny, false
+				return desktop.Deny, true
 			}
 			clearPending("answered")
 			return scope, true
@@ -253,7 +260,7 @@ func (b *uiApprovalBroker) ask(ctx context.Context, req uiApprovalRequest) (desk
 			b.mu.Unlock()
 			if closed {
 				clearPending("closed")
-				return desktop.Deny, false
+				return desktop.Deny, true
 			}
 			if !hasSubs && graceTimer == nil {
 				graceTimer = time.NewTimer(b.gracePeriod())
@@ -328,7 +335,7 @@ func (s *Server) hostApprovalEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return controller.Flush()
 	}
-	if err := writeSSE(": connected\n\n"); err != nil {
+	if err := writeSSE(": connected\n\nretry: 500\n\n"); err != nil {
 		return
 	}
 	life := s.lifetimeContext()
