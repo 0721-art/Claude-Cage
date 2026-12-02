@@ -121,6 +121,16 @@ func connectController(profile string) (*controllerClient, error) {
 		if controllerLockFree(profile) {
 			return nil, errControllerUnavailable
 		}
+		if status == http.StatusUnauthorized {
+			// The replacement may have published its private record while the
+			// request using the previous credentials was in flight.
+			if latest, err := openController(profile); err == nil {
+				defer latest.close()
+				if latest.record.Port != record.Port || latest.record.PID != record.PID || latest.record.Token != record.Token {
+					return nil, errControllerUnavailable
+				}
+			}
+		}
 		return nil, errors.New("无法认证已有后台，未尝试终止或替换它。")
 	}
 	u, err := url.Parse(c.launch.URL)
