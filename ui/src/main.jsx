@@ -37,6 +37,7 @@ import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
+import { HostApprovalOverlay } from "./host-approval-modal";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp, desktopAppPath } from "./plugin-desktop-app";
 import { WorkspaceSidebar } from "./workspace-sidebar";
@@ -2806,6 +2807,9 @@ function App() {
         />
       )}
       {dialogs}
+      <HostApprovalOverlay
+        connectionKey={`${getClientContext().mode}:${getClientContext().connection_id}:${getClientContext().connection?.state || ""}`}
+      />
     </div>
     </SafetyChecklistContext.Provider>
   );

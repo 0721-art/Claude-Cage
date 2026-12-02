@@ -59,12 +59,14 @@ type Command struct {
 // empty when running outside any open project), both with symlinks resolved.
 // Shell is empty when the platform's default shell is used.
 type CommandRequest struct {
-	Command string
-	Shell   string
-	Dir     string
-	Project string
-	Stdin   string
-	Env     map[string]string
+	Command        string
+	Shell          string
+	Dir            string
+	Project        string
+	Stdin          string
+	Env            map[string]string
+	Background     bool
+	TimeoutSeconds int
 }
 
 type commandInput struct {
@@ -234,12 +236,14 @@ func (c Command) run(ctx context.Context, in commandInput) (commandOutput, error
 	}
 	if c.Approve != nil {
 		if err := c.Approve(ctx, CommandRequest{
-			Command: in.Command,
-			Shell:   shell,
-			Dir:     dir,
-			Project: project,
-			Stdin:   in.Stdin,
-			Env:     in.Env,
+			Command:        in.Command,
+			Shell:          shell,
+			Dir:            dir,
+			Project:        project,
+			Stdin:          in.Stdin,
+			Env:            in.Env,
+			Background:     in.Background,
+			TimeoutSeconds: max(0, in.TimeoutSeconds),
 		}); err != nil {
 			return commandOutput{}, err
 		}
