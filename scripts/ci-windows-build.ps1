@@ -128,7 +128,7 @@ try {
         #   改名被拒（Access is denied），改名时读取也失败，同时编辑不能各自完成。
         $knownWindowsGaps = '^(TestLimaEditConcurrent)$'
         try {
-            Invoke-BuildTool 'go' @('test', '-skip', $knownWindowsGaps, './cmd/...', './internal/...')
+            Invoke-BuildTool 'go' @('test', '-skip', $knownWindowsGaps, './cmd/...', './internal/...', './packaging/windows')
         } finally {
             $env:PATH = $testPath
         }
