@@ -418,34 +418,6 @@ func startTestConnectProxy(t *testing.T, hits *atomic.Int32) (addr string, stop 
 	return ln.Addr().String(), stop
 }
 
-// Mihomo opens both protocols on its mixed port. Reserve the pair until its
-// configuration is ready. Let TCP pick the port so Windows excludes its
-// reserved TCP ranges before we check UDP.
-func reserveRelayTestPort(t *testing.T) (int, func()) {
-	t.Helper()
-	var bindErr error
-	for range 32 {
-		tcp, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
-		if err != nil {
-			_ = tcp.Close()
-			bindErr = err
-			continue
-		}
-		release := sync.OnceFunc(func() {
-			_ = tcp.Close()
-			_ = udp.Close()
-		})
-		t.Cleanup(release)
-		return tcp.Addr().(*net.TCPAddr).Port, release
-	}
-	t.Fatalf("could not reserve a loopback port for both TCP and UDP: %v", bindErr)
-	return 0, nil
-}
-
 func TestRelayGroupRealMihomoValidationAndFailover(t *testing.T) {
 	mihomoPath := findTestMihomo(t)
 	if mihomoPath == "" {
@@ -552,7 +524,7 @@ func verifyRelayFailover(t *testing.T, mihomoPath string, s Store, r1, r2, exitI
 	}))
 	defer target.Close()
 
-	mixedPort, releasePort := reserveRelayTestPort(t)
+	mixedPort, releasePort := reserveTestMixedPort(t)
 
 	profile := t.TempDir()
 	prepareCoreSocket(t, profile)
