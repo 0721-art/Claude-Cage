@@ -163,6 +163,61 @@ class HostToolsConfigTests(unittest.TestCase):
         )
         self.assertFalse((self.home / ".config/Claude").exists())
 
+    def test_host_mode_denies_guest_bash_and_restores_cleanly(self):
+        default_settings = self.home / ".claude/settings.json"
+        default_settings.parent.mkdir(parents=True)
+        default_settings.write_text(json.dumps({"theme": "dark", "permissions": {"deny": ["WebFetch"]}}))
+
+        account = self.home / ".local/share/cage/claude-accounts/work/config"
+        account.mkdir(parents=True)
+        # User already denied Bash in this account: turning host mode off must keep it.
+        (account / "settings.json").write_text(json.dumps({"permissions": {"deny": ["Bash"]}}))
+
+        desktop_code = self.home / ".local/share/desktop-profiles/0123456789abcdef01234567/code"
+        desktop_code.mkdir(parents=True)
+
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+
+        self.assertEqual(
+            json.loads(default_settings.read_text()),
+            {"theme": "dark", "permissions": {"deny": ["WebFetch", "Bash"]}},
+        )
+        self.assertEqual(
+            json.loads((account / "settings.json").read_text()),
+            {"permissions": {"deny": ["Bash"]}},
+        )
+        self.assertEqual(
+            json.loads((desktop_code / "settings.json").read_text()),
+            {"permissions": {"deny": ["Bash"]}},
+        )
+
+        # Turning off commands plugin (host_mode=False) while keeping MCP removes
+        # only the Bash deny rules we added.
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=False)
+        self.assertEqual(
+            json.loads(default_settings.read_text()),
+            {"theme": "dark", "permissions": {"deny": ["WebFetch"]}},
+        )
+        self.assertEqual(
+            json.loads((account / "settings.json").read_text()),
+            {"permissions": {"deny": ["Bash"]}},
+        )
+        self.assertEqual(json.loads((desktop_code / "settings.json").read_text()), {})
+        self.assertFalse((self.home / ".config/mcp-relay/host-mode.json").exists())
+
+        # Re-enable then unconfigure completely removes both MCP and managed Bash deny.
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(
+            json.loads(default_settings.read_text()),
+            {"theme": "dark", "permissions": {"deny": ["WebFetch"]}},
+        )
+        self.assertEqual(
+            json.loads((account / "settings.json").read_text()),
+            {"permissions": {"deny": ["Bash"]}},
+        )
+        self.assertFalse((self.home / ".config/mcp-relay").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
