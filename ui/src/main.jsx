@@ -73,7 +73,7 @@ import {
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
-import { SafetyPanel } from "./safety";
+import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
 import { networkState, isGuestLocalURL } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
@@ -1669,6 +1669,11 @@ function App() {
     tab.claude_account_id || tab.terminalKind === "claude-login" ? { ...tab,
       claudeLabel: terminalAccountName(tab), claudeAccountNumber: claudeNumbers.get(tab.claude_account_id) } : tab);
   const browserTabs = displayTabs.filter((tab) => tab.kind !== "terminal");
+  // Keep the ordinary browser view mounted across short terminal/settings
+  // visits. Never retain private/login displays or an unhealthy environment.
+  const retainBrowser = browserTabs.length > 0 && !browserTabs.some(tab => tab.incognito || tab.login || tab.routeScoped)
+    && running && status.ready && !connectionError && !storageRecovery && !status.environment_update_required && !managementPage && !desktopOpen && !showHome;
+
   const switchTabs =
     terminal && !showHome
       ? displayTabs.filter(
@@ -2207,11 +2212,11 @@ function App() {
             )}
             {!storageRecovery && (status.vm_running || terminal) && (
               <>
-                {!desktopOpen && !showHome && webPanes.length > 0 && (
-                  <section className={`pane-lane browser-lane ${browserTabLayout === "vertical" ? "vertical-browser" : ""} ${dualBrowser ? "" : "split-" + paneSide(webPanes[0].id)}`}>
+                {(browserVisible || retainBrowser) && (
+                  <section hidden={!browserVisible} className={`pane-lane browser-lane ${browserTabLayout === "vertical" ? "vertical-browser" : ""} ${dualBrowser ? "" : "split-" + paneSide(webPanes[0]?.id)}`}>
                     {browserTabLayout === "vertical" && <BrowserTabRail tabs={browserTabs} metadata={metadata}
                       active={liveBrowser?.id} ready={status.ready} busy={busy} splitDrag={splitDrag}
-                      sidebarButton={sidebarButton(paneSide(webPanes[0].id))}
+                      sidebarButton={sidebarButton(paneSide(webPanes[0]?.id))}
                       onSelect={select} onClose={closeTab} onRename={renameTab} onPin={pinTab} onReorder={reorder}
                       onNew={newPage} />}
                     <div className="browser-headers">{webPanes.map(tab =>
@@ -2229,7 +2234,7 @@ function App() {
                         onSectionChange={openBrowserSettings}
                         onSaved={next => setSettings(previous => ({ ...previous, ...next }))}
                         onInternal={openInternalPage} onOpenPage={openSettingsPageResult} onConfirm={confirm} />}
-                      {status.ready && <RemoteView ref={remote} visible={Boolean(liveBrowserVisible && !settingsOpen && liveBrowser?.kind !== "browser-settings")}
+                      {status.ready && <RemoteView ref={remote} retainWhileHidden={retainBrowser} visible={Boolean(liveBrowserVisible && !settingsOpen && liveBrowser?.kind !== "browser-settings")}
                         copyScope={webPanes.map(tab => `${tab.id}:${tab.document || ""}`).join("|")}
                         focused={dualBrowser || liveBrowser?.id === active} keyboard={status.keyboard}
                         systemClipboard={browser.capabilities?.systemClipboard !== false}
@@ -2296,14 +2301,14 @@ function App() {
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
                     <p className="field-help">{tr("在设置中恢复环境存储后，再启动浏览器和终端。诊断包可以从同一页面导出。")}</p>
                     <button className="primary" onClick={() => openSettings("project")}>{tr("恢复环境存储")}</button>
-                  </> : setupProgress ? <>
-                    <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装 Cage 环境")}</h1>
-                    <SetupProgress job={status.job} onDetails={() => setDetails(true)}
-                      onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
                   </> : status.storage_missing && status.local_vm_storage && !isRemoteClient() ? <>
                     <h1>{tr("环境目录已不存在")}</h1>
                     <p className="welcome-subtitle">{tr("这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
+                  </> : setupProgress ? <>
+                    <h1>{status.job.error ? tr("环境安装未完成") : tr("正在安装 Cage 环境")}</h1>
+                    <SetupProgress job={status.job} onDetails={() => setDetails(true)}
+                      onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
                   </> : <>
                   <h1>
                     {busy
@@ -2328,7 +2333,9 @@ function App() {
                         ? localizeBackendMessage(status.job.message, tr)
                         : !status.ready
                           ? status.environment_update_error || "浏览器连接尚未就绪，可以恢复连接或继续使用终端。"
-                          : tr("{0}。终端与本地文件仍可使用。", tr(network.label))} />
+                          : status.network_interruption && !status.network_paused
+                            ? interruptionReason(status.network_interruption, tr)
+                            : tr("{0}。终端与本地文件仍可使用。", tr(network.label))} />
                     </p>
                   )}
                   {!running && (setupProxy || !projects.length) && (

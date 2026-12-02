@@ -161,6 +161,24 @@ func TestRuntimeUsesRedundantBootstrapWithoutChangingBusinessDNS(t *testing.T) {
 	}
 }
 
+func TestBootstrapDNSUsesNumericEndpointsThatAnswerWhenOneIsDiscarded(t *testing.T) {
+	want := []string{
+		"https://223.5.5.5/dns-query",
+		"https://223.6.6.6/dns-query",
+		"https://1.12.12.12/dns-query",
+		"https://1.1.1.1/dns-query",
+	}
+	if !reflect.DeepEqual(BootstrapDNSURLs(), want) {
+		t.Fatalf("node resolver defaults = %v", BootstrapDNSURLs())
+	}
+	for _, raw := range want {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Scheme != "https" || net.ParseIP(parsed.Hostname()) == nil {
+			t.Fatalf("bootstrap DoH must be numeric HTTPS: %s", raw)
+		}
+	}
+}
+
 func TestInfrastructureDNSLiveIntegration(t *testing.T) {
 	if os.Getenv("CAGE_TEST_BOOTSTRAP") != "1" {
 		t.Skip("explicit host-network DNS test required")

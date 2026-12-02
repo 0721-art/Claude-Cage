@@ -45,7 +45,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
     } catch { setError("未能选择文件夹，请直接填写绝对路径。"); }
   };
   const apply = async () => {
-    if (formLocked || recovery?.required) return;
+    if (busy || formLocked || recovery?.required) return;
     const path = directory.trim();
     if (location.has_environment && !(await onConfirm({
       title: "迁移本机环境？",
@@ -95,7 +95,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
     </label>
     <div className="storage-actions">
       {nativeAvailable() && <button type="button" disabled={formLocked} onClick={choose}><FolderOpen size={15} />{tr("选择文件夹")}</button>}
-      <button type="button" disabled={formLocked || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
+      <button type="button" disabled={busy || formLocked || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
         {location?.has_environment ? tr("迁移到此位置") : tr("使用此位置")}
       </button>
     </div>

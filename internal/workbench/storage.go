@@ -43,17 +43,15 @@ func (s *Server) noteDeletedStorage(err error) {
 	s.deletedStorageMissing = errors.Is(err, cage.ErrStorageMissing)
 }
 
-// cacheDeletedStorage reads the environment folder once. Service startup calls
-// it so the home screen can offer a new directory without polling the disk.
-func (s *Server) cacheDeletedStorage() {
+// cacheDeletedStorage refreshes the home screen snapshot at startup or on an
+// explicit start. An unreadable directory cannot be offered for replacement.
+func (s *Server) cacheDeletedStorage() bool {
 	if !s.localVMStorage() {
-		return
+		return false
 	}
 	_, err := cage.GetStorageLocation(s.profile)
-	if err != nil && !errors.Is(err, cage.ErrStorageMissing) {
-		return
-	}
 	s.noteDeletedStorage(err)
+	return errors.Is(err, cage.ErrStorageMissing)
 }
 
 func (s *Server) requireStorageReady() error {
@@ -138,9 +136,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		location, err := cage.GetStorageLocation(s.profile)
-		if err == nil || errors.Is(err, cage.ErrStorageMissing) {
-			s.noteDeletedStorage(err)
-		}
+		s.noteDeletedStorage(err)
 		if errors.Is(err, cage.ErrStorageMissing) {
 			jsonReply(w, struct {
 				cage.StorageLocation

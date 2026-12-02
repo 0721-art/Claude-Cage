@@ -18,6 +18,8 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/lima-vm/lima/v2/pkg/store"
 )
 
 type StorageLocation struct {
@@ -25,9 +27,8 @@ type StorageLocation struct {
 	Custom         bool   `json:"custom"`
 	HasEnvironment bool   `json:"has_environment"`
 	Backup         string `json:"backup,omitempty"`
-	// Missing marks a storage directory that was deleted while an ancestor
-	// still exists. The location is returned together with ErrStorageMissing.
-	// A disconnected volume, whose root is gone too, is not Missing.
+	// Missing marks a custom directory deleted while its parent remains; the
+	// location is then returned together with ErrStorageMissing.
 	Missing bool `json:"missing,omitempty"`
 }
 
@@ -253,10 +254,9 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 	return loc, nil
 }
 
-// storageDeleted requires the recorded directory to be gone while an ancestor
-// remains, and the profile anchor to be only a link or absent. An unplugged
-// volume is not deleted data, and a real directory left behind the anchor is
-// not discarded.
+// storageDeleted requires the anchor to be only a link (or absent) and the
+// directory's parent to still exist, so an unplugged volume is not mistaken
+// for deleted data and nothing real is left behind the anchor.
 func storageDeleted(anchor, directory string) bool {
 	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
 		return false
@@ -294,21 +294,13 @@ func storageEmptied(anchor, directory string) bool {
 }
 
 // storageAnchorDetached reports an anchor that is only a link, or absent, so
-// no environment data lives behind it. Windows directory junctions are
-// reparse points: Readlink can fail while Lstat still reports the link.
+// no environment data lives behind it.
 func storageAnchorDetached(anchor string) bool {
-	info, err := os.Lstat(anchor)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Readlink(anchor); err == nil {
 		return true
 	}
-	if err != nil {
-		return false
-	}
-	if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return true
-	}
-	_, err = os.Readlink(anchor)
-	return err == nil
+	_, err := os.Lstat(anchor)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func GetStorageLocation(profile string) (StorageLocation, error) {
@@ -490,6 +482,14 @@ func stoppedStorage(source string) error {
 		for _, entry := range entries {
 			name := entry.Name()
 			if !strings.HasSuffix(name, ".pid") && name != "cage-running.json" {
+				continue
+			}
+			if name == filenames.HostAgentStartingPID {
+				// This record also carries the start token; its owner decides
+				// whether the launch it names is still alive.
+				if store.CheckHostAgentLaunch(dir) != nil {
+					return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
+				}
 				continue
 			}
 			data, err := os.ReadFile(filepath.Join(dir, name))
