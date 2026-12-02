@@ -39,6 +39,56 @@ test("a guest that follows its viewer renders one pixel per screen pixel", () =>
   assert.deepEqual(displayGeometry(size, { desktop: true, pixelRatio: undefined }), { width: 2000, height: 1400 });
 });
 
+test("fractional CSS panes on 2x displays snap to even framebuffers within exact 1:1 pixel scale", async () => {
+  const previousWindow = globalThis.window;
+  if (previousWindow === undefined) globalThis.window = { console, devicePixelRatio: 2 };
+  let cagePixelScale;
+  try {
+    ({ cagePixelScale } = await import("../vendor/novnc/core/cage-display.js"));
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+  }
+  for (const [cssW, cssH] of [[1000.1, 700.2], [1000.5, 700.5], [1000.9, 700.9], [843.75, 612.6]]) {
+    const geom = displayGeometry({ width: cssW, height: cssH }, { desktop: true, pixelRatio: 2 });
+    assert.equal(geom.width % 2, 0, `width ${geom.width} for CSS ${cssW} should be even`);
+    assert.equal(geom.height % 2, 0, `height ${geom.height} for CSS ${cssH} should be even`);
+    assert.equal(geom.scale, 2);
+    assert.equal(
+      cagePixelScale(geom.width, geom.height, cssW, cssH, 2),
+      0.5,
+      `even framebuffer ${geom.width}x${geom.height} must stay within 1:1 exact fit for ${cssW}x${cssH}`,
+    );
+  }
+  // Fixed-density 2x sessions also avoid odd framebuffer widths on fractional containers.
+  assert.deepEqual(
+    displayGeometry({ width: 1000.5, height: 700.5 }, { desktop: true }),
+    { width: 2000, height: 1400 },
+  );
+  // Size-capped 2x displays (both the 8192px edge cap and the 12M automatic pixel budget)
+  // keep exact floored dimensions without even-snapping.
+  assert.deepEqual(
+    displayGeometry({ width: 5000, height: 3000 }, { desktop: true, pixelRatio: 2 }),
+    { width: 8192, height: 4915, scale: 1.640625 },
+  );
+  assert.deepEqual(
+    displayGeometry({ width: 2500, height: 1500 }, { desktop: true, zoom: "auto" }),
+    { width: 4472, height: 2683 },
+  );
+  // 1.5x displays (native 1.5x or 1.5x reduced-clarity cap) preserve odd dimensions untouched.
+  assert.deepEqual(
+    displayGeometry({ width: 1001, height: 701 }, { desktop: true, pixelRatio: 1.5 }),
+    { width: 1501, height: 1051, scale: 1.5 },
+  );
+  assert.deepEqual(
+    displayGeometry({ width: 1001, height: 701 }, { desktop: true, pixelRatio: 2, density: 1.5 }),
+    { width: 1501, height: 1051, scale: 1.5 },
+  );
+  assert.deepEqual(
+    displayGeometry({ width: 1000.5, height: 700.5 }, { desktop: true, pixelRatio: 1.5 }),
+    { width: 1500, height: 1050, scale: 1.5 },
+  );
+});
+
 test("pixel ratio changes are reported until watching stops", () => {
   const queries = [];
   const view = {

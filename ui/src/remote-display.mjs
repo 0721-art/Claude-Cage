@@ -19,9 +19,16 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
     automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1);
   // Chromium applies a density in steps of 1/64.
   if (follow) scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
+  // On 2x HiDPI displays without downscaling, keep framebuffer dimensions even
+  // so both the host CSS canvas (fb / 2) and guest logical viewport land on
+  // integer pixels while staying within cagePixelScale's 2-pixel exact window.
+  const fit = (px) => {
+    const floored = Math.floor(px);
+    return ratio === 2 && limit === 1 ? floored - (floored & 1) : floored;
+  };
   return {
-    width: Math.max(desktop ? 320 : Math.ceil(160 * scale), Math.floor(width * ratio * limit)),
-    height: Math.max(desktop ? 240 : Math.ceil(240 * scale), Math.floor(height * ratio * limit)),
+    width: Math.max(desktop ? 320 : Math.ceil(160 * scale), fit(width * ratio * limit)),
+    height: Math.max(desktop ? 240 : Math.ceil(240 * scale), fit(height * ratio * limit)),
     ...(follow ? { scale } : {}),
   };
 }
