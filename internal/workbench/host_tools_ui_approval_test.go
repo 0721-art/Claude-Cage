@@ -216,6 +216,24 @@ func TestHostApprovalHTTPEndpointsRequireTrustedView(t *testing.T) {
 		t.Fatalf("untrusted respond status = %d, want 403", rec.Code)
 	}
 
+	// The host agent channel holds the trusted cookie too; it must not see or
+	// answer a prompt.
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(method, "/api/client/approvals/abc", bytes.NewBufferString(`{"scope":"once"}`))
+		req.SetPathValue("id", "abc")
+		req.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		req.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
+		if method == http.MethodGet {
+			s.hostApprovalEvents(rec, req)
+		} else {
+			s.hostApprovalRespond(rec, req)
+		}
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("agent %s status = %d, want 403", method, rec.Code)
+		}
+	}
+
 	// Trusted SSE + HTTP respond round-trip.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/client/approvals/events", s.hostApprovalEvents)

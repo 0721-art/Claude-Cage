@@ -16,11 +16,18 @@ export function formatApprovalPayload(request) {
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length === 0) {
       return { text: "", kind: "json", isEmpty: true, badge: "JSON" };
     }
-    return { text: JSON.stringify(parsed, null, 2), kind: "json", isEmpty: false, badge: "JSON" };
+    // Show the text the host checked, not a re-serialized copy: decoding would
+    // turn an escaped invisible or bidirectional character into a real one and
+    // collapse duplicate keys.
+    return { text: raw, kind: "json", isEmpty: false, badge: "JSON" };
   } catch {
     return { text: raw, kind: "text", isEmpty: false, badge: "" };
   }
 }
+
+// A request that takes the place of another must not inherit a click aimed at
+// the one before it.
+export const approvalAllowDelayMs = 500;
 
 export function approvalChannelsForContext(context, runtimeURL) {
   if (!context || typeof context !== "object") return [];

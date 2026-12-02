@@ -296,8 +296,15 @@ func (b *uiApprovalBroker) respond(id string, scope desktop.Scope) error {
 	return nil
 }
 
+// approvalFromWindow reports a request from the Cage window itself. The host
+// agent channel carries the same trusted cookie, and automation must not be
+// able to read or answer a prompt meant for the person at the window.
+func (s *Server) approvalFromWindow(r *http.Request) bool {
+	return s.hasTrustedView(r) && requestInitiator(r) != jobInitiatorAgent
+}
+
 func (s *Server) hostApprovalEvents(w http.ResponseWriter, r *http.Request) {
-	if !s.hasTrustedView(r) {
+	if !s.approvalFromWindow(r) {
 		http.Error(w, "授权弹窗仅发送到本机 Cage 窗口", http.StatusForbidden)
 		return
 	}
@@ -362,7 +369,7 @@ func (s *Server) hostApprovalEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hostApprovalRespond(w http.ResponseWriter, r *http.Request) {
-	if !s.hasTrustedView(r) {
+	if !s.approvalFromWindow(r) {
 		http.Error(w, "请在本机 Cage 窗口处理授权请求", http.StatusForbidden)
 		return
 	}

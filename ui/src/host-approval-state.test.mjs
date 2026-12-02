@@ -20,8 +20,11 @@ test("formatApprovalPayload formats commands, JSON arguments, empty objects, and
   );
   assert.deepEqual(
     formatApprovalPayload({ kind: "tool", arguments: '{"scene":"Main","play":true}' }),
-    { text: '{\n  "scene": "Main",\n  "play": true\n}', kind: "json", isEmpty: false, badge: "JSON" },
+    { text: '{"scene":"Main","play":true}', kind: "json", isEmpty: false, badge: "JSON" },
   );
+  // Escaped invisible characters and duplicate keys stay as the host saw them.
+  const disguised = '{"path":"x\\u202egnp.exe","path":"safe"}';
+  assert.equal(formatApprovalPayload({ kind: "tool", arguments: disguised }).text, disguised);
   assert.deepEqual(
     formatApprovalPayload({ kind: "tool", arguments: "{}" }),
     { text: "", kind: "json", isEmpty: true, badge: "JSON" },

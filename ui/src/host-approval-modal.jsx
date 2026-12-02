@@ -19,6 +19,7 @@ import {
   approvalChannelsForContext,
   approvalProgressRatio,
   approvalRemainingSeconds,
+  approvalAllowDelayMs,
   formatApprovalPayload,
   removeApprovalFromQueue,
   upsertApprovalQueue,
@@ -98,6 +99,7 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
   respondRef.current = onRespond;
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
+  const [allowReady, setAllowReady] = useState(false);
 
   const payload = useMemo(() => formatApprovalPayload(item), [item]);
   const header = useMemo(() => modalHeader(item, tr), [item, tr]);
@@ -108,8 +110,13 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
   useEffect(() => {
     setNow(Date.now());
     setCopied(false);
+    setAllowReady(false);
     const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
+    const ready = window.setTimeout(() => setAllowReady(true), approvalAllowDelayMs);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(ready);
+    };
   }, [item.id]);
 
   useEffect(() => {
@@ -290,7 +297,7 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
                 type="button"
                 className="host-approval-always"
                 title={alwaysTooltip(item, tr)}
-                disabled={submitting}
+                disabled={submitting || !allowReady}
                 onClick={() => onRespond("always")}
               >
                 {tr("始终允许")}
@@ -299,7 +306,7 @@ export function HostApprovalModal({ item, queueCount = 1, submitting = false, er
             <button
               type="button"
               className="primary"
-              disabled={submitting}
+              disabled={submitting || !allowReady}
               onClick={() => onRespond("once")}
             >
               {tr("允许一次")}

@@ -179,9 +179,8 @@
   flex: 1;
   color: var(--ink);
   font-size: 0.8214rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
