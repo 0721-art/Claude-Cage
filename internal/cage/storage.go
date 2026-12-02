@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -168,13 +169,9 @@ func StoragePrivatePaths(profile string) ([]string, error) {
 	} else if _, e := os.Readlink(storageAnchor(profile)); e == nil {
 		real, e := paths.Resolve(storageAnchor(profile))
 		if e != nil {
-			// A deleted target is not a private path that still needs protecting.
-			if !errors.Is(e, os.ErrNotExist) {
-				return nil, e
-			}
-		} else {
-			private = append(private, real)
+			return nil, e
 		}
+		private = append(private, real)
 	}
 	// A partially copied environment must also be protected from new shares.
 	b, err := os.ReadFile(filepath.Join(profile, pendingFile))
@@ -206,10 +203,7 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 		target, te := paths.Resolve(filepath.Join(r.Directory, "state"))
 		marker, me := os.ReadFile(filepath.Join(r.Directory, storageMarker))
 		if err != nil || te != nil || me != nil || string(marker) != r.ID || !sameStoragePath(real, target) {
-			// An existing directory, including one that only holds empty
-			// folders, is not deleted here. #863 reports that case separately
-			// so a directory that still contains a file stays unavailable.
-			if storageDeleted(anchor, r.Directory) {
+			if storageDeleted(anchor, r.Directory) || storageEmptied(anchor, r.Directory) {
 				loc.Missing = true
 				return loc, fmt.Errorf("%w：%s。如果它位于外接磁盘，请连接磁盘后重新打开设置；否则请选择新的存储位置，Cage 会在那里重新创建环境，原环境数据无法恢复。", ErrStorageMissing, r.Directory)
 			}
@@ -218,21 +212,12 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 		if err = localStorageVolume(target); err != nil {
 			return loc, err
 		}
-	} else if target, e := os.Readlink(anchor); e == nil {
+	} else if _, e := os.Readlink(anchor); e == nil {
 		// Older installs may have an operator-managed symlink. Keep their
 		// original cache, VM identity and path resolution on ordinary starts.
 		real, e := paths.Resolve(anchor)
 		if e != nil {
-			storageDir := target
-			if strings.EqualFold(filepath.Base(target), "state") {
-				storageDir = filepath.Dir(target)
-			}
-			if filepath.IsAbs(target) && removedPathWithExistingParent(storageDir) {
-				loc.Directory = storageDir
-				loc.Missing = true
-				return loc, fmt.Errorf("%w：%s。如果它位于外接磁盘，请连接磁盘后重新打开设置；否则请选择新的存储位置，Cage 会在那里重新创建环境，原环境数据无法恢复。", ErrStorageMissing, loc.Directory)
-			}
-			return loc, fmt.Errorf("环境目录不可用：%s", anchor)
+			return loc, e
 		}
 		fi, e := os.Stat(real)
 		if e != nil || !fi.IsDir() {
@@ -273,16 +258,44 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 // volume is not deleted data, and a real directory left behind the anchor is
 // not discarded.
 func storageDeleted(anchor, directory string) bool {
-	if !removedPathWithExistingParent(directory) {
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if parent, err := os.Stat(filepath.Dir(directory)); err != nil || !parent.IsDir() {
 		return false
 	}
 	return storageAnchorDetached(anchor)
 }
 
+// storageEmptied reports a directory that exists again after the storage was
+// deleted, for example recreated by hand, but holds no file at any depth and
+// no storage marker (#453). As with a deleted one, nothing is lost by choosing
+// a new location; a directory with any file in it keeps the stricter error.
+func storageEmptied(anchor, directory string) bool {
+	if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
+		return false
+	}
+	if !storageAnchorDetached(anchor) {
+		return false
+	}
+	empty := true
+	err := filepath.WalkDir(directory, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// Links and other non-directories count as content.
+		if !entry.IsDir() {
+			empty = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return err == nil && empty
+}
+
 // storageAnchorDetached reports an anchor that is only a link, or absent, so
 // no environment data lives behind it. Windows directory junctions are
-// reparse points: Readlink can fail while Lstat still reports the link, which
-// previously looked like a real directory and blocked choosing a replacement.
+// reparse points: Readlink can fail while Lstat still reports the link.
 func storageAnchorDetached(anchor string) bool {
 	info, err := os.Lstat(anchor)
 	if errors.Is(err, os.ErrNotExist) {
@@ -296,22 +309,6 @@ func storageAnchorDetached(anchor string) bool {
 	}
 	_, err = os.Readlink(anchor)
 	return err == nil
-}
-
-// removedPathWithExistingParent reports that path itself is missing while its
-// parent directory is still present. A missing parent is a disconnected
-// volume or a removed tree, not a folder the user can simply replace.
-func removedPathWithExistingParent(path string) bool {
-	path = filepath.Clean(path)
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return false
-	}
-	info, err := os.Stat(parent)
-	return err == nil && info.IsDir()
 }
 
 func GetStorageLocation(profile string) (StorageLocation, error) {
@@ -389,18 +386,12 @@ func ValidateStorageTarget(profile, directory string) error {
 }
 
 func validateStorageTarget(profile, directory, app, platform string) error {
-	if target, err := os.Readlink(storageAnchor(profile)); err == nil {
+	if _, err := os.Readlink(storageAnchor(profile)); err == nil {
 		r, err := readStorageRecord(profile)
 		if err != nil {
 			return err
 		}
-		// A live manual link is left alone. A link whose target directory was
-		// deleted has nothing to restore, so a new folder can replace it.
-		storageDir := target
-		if strings.EqualFold(filepath.Base(target), "state") {
-			storageDir = filepath.Dir(target)
-		}
-		if r.Directory == "" && !(filepath.IsAbs(target) && removedPathWithExistingParent(storageDir)) {
+		if r.Directory == "" {
 			return errors.New("当前环境使用手动配置的目录链接。请先恢复原目录，再使用 Cage 迁移")
 		}
 	}

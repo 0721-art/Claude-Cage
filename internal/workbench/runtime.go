@@ -384,12 +384,11 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err := s.requireStorageReady(); err != nil {
 		return err
 	}
-	if loc, err := cage.GetStorageLocation(s.profile); errors.Is(err, cage.ErrStorageMissing) {
-		// Remember the failure for /api/status. The poll itself does not read the disk.
-		s.noteDeletedStorage(loc, err)
+	if _, err := cage.GetStorageLocation(s.profile); errors.Is(err, cage.ErrStorageMissing) {
+		s.noteDeletedStorage(err)
 		return fmt.Errorf("%w，请选择一个还在的本地文件夹后再启动", cage.ErrStorageMissing)
 	} else if err == nil {
-		s.noteDeletedStorage(loc, nil)
+		s.noteDeletedStorage(nil)
 	}
 	if err := s.requireCurrentLinuxTransferMount(); err != nil {
 		return err

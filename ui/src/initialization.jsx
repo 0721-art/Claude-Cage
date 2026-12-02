@@ -67,7 +67,6 @@ function Initialization({ initial, onComplete }) {
   const { account, refresh } = useAccount();
   const navigation = useSSHNavigation();
   const [step, setStep] = useState(initial.started || account?.guest_system ? "install" : "system");
-  const storageRedirected = useRef(false);
   const [status, setStatus] = useState(null);
   const [proxy, setProxy] = useState(null);
   const [choice, setChoice] = useState(undefined);
@@ -101,11 +100,6 @@ function Initialization({ initial, onComplete }) {
   const showReady = entering || Boolean(status?.ready && status.vm_running && !busy && !job.error && !needsRestart && network.mode === "open");
   const confirm = options => new Promise(resolve => setDialog({ ...options, resolve }));
   const settleDialog = value => { dialog?.resolve(value); setDialog(null); };
-  useEffect(() => {
-    if (storageRedirected.current || !storage?.location?.missing) return;
-    storageRedirected.current = true;
-    setStep("system");
-  }, [storage]);
 
   useEffect(() => {
     alive.current = true;
@@ -256,7 +250,9 @@ function Initialization({ initial, onComplete }) {
     await run(async () => {
       const directory = storage.directory.trim();
       if (directory !== storage.location.directory) {
-        const accepted = await setupApi("/environment/storage", { directory, previous: storage.location.directory, migrate: false });
+        const accepted = await setupApi("/environment/storage", {
+          directory, previous: storage.location.directory, migrate: false, missing: Boolean(storage.location.missing),
+        });
         let job;
         do {
           await new Promise(resolve => setTimeout(resolve, 300));

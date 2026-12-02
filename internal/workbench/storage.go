@@ -37,18 +37,10 @@ func (s *Server) storageRecoveryStatus() storageRecoveryView {
 // noteDeletedStorage records a storage read that already happened. A missing
 // folder is remembered until a later read shows the directory is present.
 // /api/status only publishes this snapshot.
-func (s *Server) noteDeletedStorage(loc cage.StorageLocation, err error) {
+func (s *Server) noteDeletedStorage(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if errors.Is(err, cage.ErrStorageMissing) {
-		s.deletedStorageMissing = true
-		s.deletedStorageDirectory = loc.Directory
-		s.deletedStorageError = err.Error()
-		return
-	}
-	s.deletedStorageMissing = false
-	s.deletedStorageDirectory = ""
-	s.deletedStorageError = ""
+	s.deletedStorageMissing = errors.Is(err, cage.ErrStorageMissing)
 }
 
 // cacheDeletedStorage reads the environment folder once. Service startup calls
@@ -57,11 +49,11 @@ func (s *Server) cacheDeletedStorage() {
 	if !s.localVMStorage() {
 		return
 	}
-	loc, err := cage.GetStorageLocation(s.profile)
+	_, err := cage.GetStorageLocation(s.profile)
 	if err != nil && !errors.Is(err, cage.ErrStorageMissing) {
 		return
 	}
-	s.noteDeletedStorage(loc, err)
+	s.noteDeletedStorage(err)
 }
 
 func (s *Server) requireStorageReady() error {
@@ -147,7 +139,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 		}
 		location, err := cage.GetStorageLocation(s.profile)
 		if err == nil || errors.Is(err, cage.ErrStorageMissing) {
-			s.noteDeletedStorage(location, err)
+			s.noteDeletedStorage(err)
 		}
 		if errors.Is(err, cage.ErrStorageMissing) {
 			jsonReply(w, struct {
@@ -231,7 +223,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 			return errors.New("无法写入所选存储目录。请在当前页面选择有写入权限的本地文件夹后重试，已有数据已保留")
 		}
 		if err == nil {
-			s.noteDeletedStorage(cage.StorageLocation{}, nil)
+			s.noteDeletedStorage(nil)
 		}
 		return err
 	})

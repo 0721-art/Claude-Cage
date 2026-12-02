@@ -1087,6 +1087,7 @@
   "无法读取头像图片": "Sawirka avatar-ka lama akhrin karo",
   "无法读取或写入所选存储目录，请在当前页面选择有权限的本地文件夹后重试，已有数据已保留": "Hagaha kaydinta ee la doortay lama akhrin karo ama wax laguma qori karo. Fadlan boggan ka dooro gal maxalli ah oo leh oggolaansho kadibna isku day mar kale; xogta jirta waa la hayaa",
   "无法读取本地账户，请检查配置目录": "Akoonka maxalliga ah lama akhrin karo, fadlan hubi hagaha habaynta",
+  "无法读取环境目录": "Hagaha deegaanka lama akhrin karo",
   "无法读取项目列表，请检查项目配置": "Liiska mashaariicda lama akhrin karo, fadlan hubi habaynta mashruuca",
   "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且客机 Chromium 为 155 或更高版本。": "Kala-qaybinta shaashadda browser-ka lama hagaajin karo. Fadlan xaqiiji in qaybaha deegaanka la cusboonaysiiyay, labada bogba ay ka tirsan yihiin isla habaynta browser-ka, iyo in Chromium-ka nidaamka martida uu yahay nooca 155 ama ka sarreeya.",
   "无痕": "Qarsoodi",
@@ -2912,6 +2913,8 @@
   "剪贴板连接尚未就绪": "Xiriirka sabuuradda koobigu weli diyaar ma aha",
   "剪贴板连接已变化，请确认客机已连接后重新粘贴。": "Xiriirka sabuuradda koobiga wuu isbeddelay, fadlan hubi in deegaanku xiran yahay ka dibna mar kale dheji.",
   "加密配置": "Habaynta sirta ah",
+  "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。": "Waxa la helay gal dejin la wadaago. Kaydka gaarka ah si toos ah looma soo gelin karo. Ku dar YAML qoraal cad ama xiriirka rukumashada bixiyaha il ahaan.",
+  "使用文档": "Hagaha",
   "私有格式配置": "Habayn qaab gaar ah",
   "包含暂不支持的连接选项：{0}": "Waxay ka kooban tahay ikhtiyaarro xiriir oo aan weli la taageerin: {0}",
   "协议 {0} 暂不支持": "Hab-maamuuska {0} weli lama taageero",
@@ -3115,6 +3118,7 @@
   "节点 {0}：{1}": "Node {0}: {1}",
   "节点不存在": "Noodhku ma jiro",
   "节点不能引用本机文件、网络接口或额外路由": "Noodhku ma tixraaci karo fayl ku jira kombiyuutarkan, interface shabakad ama marin dheeraad ah",
+  "订阅信息占位节点": "Gelitaan muujinaya macluumaadka isdiiwaangelinta",
   "节点协议暂不支持": "Hab-maamuuska noodhka weli lama taageero",
   "Clash Verge Ninja 专用的 ninja 协议，Cage 随附的标准 Mihomo 核心无法解析，请向服务商获取同一出口的标准 Mihomo 节点后重新导入": "Borotakoolka ninja waxaa leh Clash Verge Ninja oo keliya, xudunta caadiga ah ee Mihomo ee la socota Cage ma akhrin karto; ka hel bixiyaha adeegga noode Mihomo caadi ah oo isla bixitaan leh, kadibna dib u soo deji",
   "Clash Neo 专用的 nexo 协议，Cage 随附的标准 Mihomo 核心无法解析，请向服务商获取同一出口的标准 Mihomo 节点后重新导入": "Borotakoolka nexo waxaa leh Clash Neo oo keliya, xudunta caadiga ah ee Mihomo ee la socota Cage ma akhrin karto; ka hel bixiyaha adeegga noode Mihomo caadi ah oo isla bixitaan leh, kadibna dib u soo deji",
@@ -3282,6 +3286,8 @@
   "测试或修改加密 DNS": "Tijaabi ama beddel DNS la sireeyay",
   "经所选节点解析 {0}": "Xallinta {0} iyadoo loo marayo node-ka la doortay",
   "可用 · {0}": "La heli karo · {0}",
+  "如果节点测速或出口验证正常，可改用 Quad9 等其他加密 DNS，再测试一次。": "Haddii tijaabada noodhka ama xaqiijinta bixitaanku guulaysato, dooro DNS kale oo siraysan sida Quad9 oo mar kale tijaabi.",
+  "备用加密 DNS": "DNS siraysan oo kayd ah",
   "TLS 握手失败": "Is-gacan-qaadka TLS wuu fashilmay",
   "本机网卡无法连接节点": "Kaadhka shabakadda ee martigeliyaha kuma xidhmi karo barta",
   "连接超时": "Waqtiga xidhiidhka wuu dhammaaday",
@@ -3598,5 +3604,6 @@
   "请先关闭账号浏览器和 Desktop。": "Marka hore xidh biraawsarka akoonka iyo Desktop.",
   "登录身份与账号浏览器不匹配，请使用对应账号重新授权。": "Akoonka lagu soo galay kuma habboona astaanta biraawsarka. Mar kale ku oggolow akoonka ku habboon.",
   "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
-  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo."
+  "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo.",
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
 }
