@@ -22,7 +22,7 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { guestKeys } from "./guest-keys.mjs";
 import { followDisplaySize } from "./remote-display.mjs";
-import { runtimeSocketURL } from "./client-context.mjs";
+import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
@@ -210,6 +210,26 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     await refresh();
     return updated;
   }
+  async function restoreDefault() {
+    if (lock.current) return;
+    await confirm({
+      title: translate("恢复默认 Desktop"),
+      body: translate("旧默认 Desktop 的本机应用资料会归档。恢复后可在电脑上重新登录，再从手机打开默认 Desktop。"),
+      confirm: translate("恢复默认 Desktop"),
+      submit: async () => {
+        if (lock.current) throw new Error(translate("另一个操作仍在进行，请稍候"));
+        lock.current = true;
+        setPending("restore-default");
+        try {
+          await api("/desktop-instances/restore-default", {confirm:true});
+          await refresh();
+        } finally {
+          lock.current = false;
+          setPending("");
+        }
+      },
+    });
+  }
   async function remove(account, anchor = null) {
     if (lock.current) return false;
     const confirmed = await confirm({
@@ -254,6 +274,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     pending,
     act,
     rename,
+    restoreDefault,
     remove,
     refresh,
     clear: () => setPanes([]),
@@ -297,6 +318,12 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
     setCreating(false);
     setAccountID("");
   };
+  const restoreButton = !showDefault && !isRemoteClient() && (
+    <button type="button" className="quiet-button" disabled={disabled || Boolean(pending)}
+      onClick={() => model.restoreDefault()}>
+      {tr("恢复默认 Desktop")}
+    </button>
+  );
   const choose = async () => {
     if (await model.act({ id: accountID }, "start", false, true)) {
       setCreating(false);
@@ -370,6 +397,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
             </div>
           )}
         </div>
+        {creating && canCreate && restoreButton}
         {creating && canCreate && (
           <DesktopCreateForm
             catalog={catalog}
@@ -525,6 +553,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 <Plus size={16} />
                 {tr("新建 Desktop")}
               </button>
+              {creating && restoreButton}
               {creating && (
                 <DesktopCreateForm
                   catalog={catalog}

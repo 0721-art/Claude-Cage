@@ -128,6 +128,7 @@ type Server struct {
 	hostMarket                                       hostMarketCache
 	hostGrants                                       *hostGrants
 	hostGrantsOnce                                   sync.Once
+	uiApprovals                                      uiApprovalBroker
 	remoteApprovals                                  remoteApprovalHub
 	clientBridge                                     serverClientPluginBridge
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
@@ -262,6 +263,8 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.remote = newRemoteGateway(profile)
 		s.remote.clientOnly = clientOnly
 	}
+	s.remote.uiApprovalAsk = s.uiApprovals.ask
+	defer s.uiApprovals.close()
 	defer s.remote.close()
 	if workload {
 		if err = cage.RecoverStorage(context.Background(), profile, nil); err != nil {
@@ -478,6 +481,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/host-tools/sync", s.getHostPluginSync)
 	mux.HandleFunc("POST /api/host-tools/sync", s.syncHostPlugin)
 	mux.HandleFunc("POST /api/host-tools/approvals/channel", s.remoteApprovalChannel)
+	mux.HandleFunc("GET /api/host-tools/approvals/events", s.hostApprovalEvents)
+	mux.HandleFunc("POST /api/host-tools/approvals/{id}", s.hostApprovalRespond)
 	mux.HandleFunc("POST /api/host-tools/client-bridge", s.remoteClientPluginBridge)
 	mux.HandleFunc("GET "+hostPluginIconPath, s.hostPluginIcon)
 	mux.HandleFunc("GET /api/client/about", s.appAbout)
@@ -486,6 +491,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/client/language", s.interfaceLanguage)
 	mux.HandleFunc("GET /api/client/notifications", s.notificationPreferences)
 	mux.HandleFunc("POST /api/client/notifications", s.notificationPreferences)
+	mux.HandleFunc("GET /api/client/approvals/events", s.hostApprovalEvents)
+	mux.HandleFunc("POST /api/client/approvals/{id}", s.hostApprovalRespond)
 	mux.HandleFunc("GET /api/notifications/events", s.notificationEvents)
 	mux.HandleFunc("POST /api/projects/open", s.openProject)
 	mux.HandleFunc("POST /api/projects/save", s.saveProject)
@@ -568,6 +575,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/vnc", s.vnc)
 	mux.HandleFunc("GET /api/desktop-instances", s.desktopCatalog)
 	mux.HandleFunc("POST /api/desktop-instances", s.newAccountDesktop)
+	mux.HandleFunc("POST /api/desktop-instances/restore-default", s.restoreDefaultDesktop)
 	mux.HandleFunc("DELETE /api/desktop-instances/{id}", s.deleteAccountDesktop)
 	mux.HandleFunc("POST /api/desktop-instances/{id}/metadata", s.updateAccountDesktopMetadata)
 	mux.HandleFunc("GET /api/desktop-instances/{id}/{action}", s.accountDesktop)
@@ -642,7 +650,8 @@ func (s *Server) handler() http.Handler {
 		}
 		// Shell preferences and metadata belong to this computer, even while an
 		// SSH workload is selected. They use local session authentication.
-		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" {
+		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
+			r.URL.Path == "/api/client/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/client/approvals/") {
 			mux.ServeHTTP(w, r)
 			return
 		}

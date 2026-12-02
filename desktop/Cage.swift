@@ -826,6 +826,14 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             requestNotificationAuthorization { status in replyHandler(status, nil) }
         case "showNotification":
             deliverNotification(body: body, reply: replyHandler)
+        case "focusWindow":
+            if window != nil {
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            publishWindowVisibility()
+            replyHandler(true, nil)
         case "openNotificationSettings":
             if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                 replyHandler(NSWorkspace.shared.open(url), nil)

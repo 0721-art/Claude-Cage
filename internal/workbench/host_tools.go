@@ -155,6 +155,7 @@ func (s *Server) startHostTools(serving bool) error {
 	approvals.allowAnyDir = true
 	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask
+	approvals.uiAsk = s.uiApprovals.ask
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
 	// Preferences include the command every new terminal runs.
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true

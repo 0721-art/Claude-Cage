@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,7 @@ var hostCommandsPermissions = []string{"commands", "files"}
 type hostApprovals struct {
 	checkProject func(string) error
 	ask          func(ctx context.Context, title, msg string) (desktop.Scope, bool)
+	uiAsk        func(ctx context.Context, req uiApprovalRequest) (desktop.Scope, bool)
 	remoteAsk    func(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool)
 	// allowAnyDir enables computer-wide commands/files grants under
 	// plugin:commands instead of scoping grants per project.
@@ -51,13 +53,6 @@ func newHostApprovals() *hostApprovals {
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
-	prompt := remoteApprovalPrompt{
-		Kind:    "command",
-		Project: request.Project,
-		Dir:     request.Dir,
-		Shell:   request.Shell,
-		Command: request.Command,
-	}
 	if !a.allowAnyDir && a.checkProject != nil {
 		if err := a.checkProject(request.Project); err != nil {
 			return err
@@ -81,10 +76,44 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		grantKey = hostGrantProject + request.Project
 		grantPerms = []string{"commands"}
 	}
-	shown := request.Command + request.Dir + request.Shell + request.Stdin
-	length := len(request.Command) + len(request.Stdin)
-	err := a.decide(ctx, grantKey, grantPerms, shown, length,
-		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, a.allowAnyDir), prompt)
+	options := ""
+	if len(request.Env) != 0 || request.Background || request.TimeoutSeconds > 0 {
+		fields := struct {
+			Env            map[string]string `json:"env,omitempty"`
+			Background     bool              `json:"background,omitempty"`
+			TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+		}{request.Env, request.Background, request.TimeoutSeconds}
+		encoded, err := json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			return err
+		}
+		options = string(encoded)
+	}
+	prompt := remoteApprovalPrompt{
+		Kind:         "command",
+		Project:      request.Project,
+		Dir:          request.Dir,
+		Shell:        request.Shell,
+		Command:      hostCommandApprovalText(request, options),
+		ProjectGrant: grantKey != hostGrantPlugin+hostCommandsPlugin,
+	}
+	uiReq := uiApprovalRequest{
+		ProjectGrant: prompt.ProjectGrant,
+		Stdin:        request.Stdin,
+		Options:      options,
+		Kind:         "command",
+		Target:       "local",
+		Project:      request.Project,
+		ProjectName:  approvalProjectName(request.Project),
+		Dir:          request.Dir,
+		Shell:        request.Shell,
+		Command:      request.Command,
+		Permissions:  grantPerms,
+	}
+	shown := prompt.Command + request.Dir + request.Shell + request.Project
+	length := len(prompt.Command)
+	err := a.decideWithRequest(ctx, grantKey, grantPerms, shown, length,
+		"允许 Claude 在这台电脑上运行命令？", hostApprovalMessage(request, prompt.Command, a.allowAnyDir), prompt, uiReq, false)
 	if err == nil && !a.allowAnyDir && a.checkProject != nil {
 		return a.checkProject(request.Project)
 	}
@@ -101,14 +130,22 @@ func (a *hostApprovals) approveFile(ctx context.Context, request hostbridge.File
 		Tool:      request.Tool,
 		Arguments: request.Summary,
 	}
+	uiReq := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      hostCommandsPlugin,
+		Tool:        request.Tool,
+		Arguments:   request.Summary,
+		Permissions: hostCommandsPermissions,
+	}
 	action := "允许 Claude 读取这台电脑上的文件？"
 	if request.Write {
 		action = "允许 Claude 修改这台电脑上的文件？"
 	}
 	footer := "\n\n「始终允许」会记住对主机模式插件（命令与本地文件）的授权，以后不再询问；可以在插件页随时撤销。"
-	return a.decide(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions, request.Summary, len(request.Summary),
+	return a.decideWithRequest(ctx, hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions, request.Summary, len(request.Summary),
 		action,
-		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary+footer, prompt)
+		"工具　"+request.Tool+"\n路径　"+request.Path+"\n\n"+request.Summary+footer, prompt, uiReq, false)
 }
 
 // approveTool asks about one call to a plugin's tool. "Always" covers that
@@ -128,14 +165,33 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		Tool:      request.Tool,
 		Arguments: request.Arguments,
 		FromView:  request.FromView,
+		ForceAsk:  forceAsk,
+	}
+	uiReq := uiApprovalRequest{
+		Kind:        "tool",
+		Target:      "local",
+		Plugin:      request.Plugin,
+		Tool:        request.Tool,
+		Arguments:   request.Arguments,
+		Permissions: a.permissions[request.Plugin],
+		FromView:    request.FromView,
+		ForceAsk:    forceAsk,
 	}
 	footer := "\n\n插件以你的用户权限运行。「始终允许」会记住对该插件的授权，以后不再询问；可以在插件页随时撤销。"
 	if forceAsk {
 		footer = "\n\n此敏感控制操作不支持始终允许，每次执行均需由你确认。"
 	}
-	return a.decideWithOptions(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
+	return a.decideWithRequest(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
 		title,
-		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, forceAsk)
+		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, uiReq, forceAsk)
+}
+
+func approvalProjectName(project string) string {
+	name := filepath.Base(project)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return project
+	}
+	return name
 }
 
 // unshowableRequest is a request refused before anyone is asked, because the
@@ -151,6 +207,10 @@ func (a *hostApprovals) decide(ctx context.Context, key string, permissions []st
 }
 
 func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, forceAsk bool) error {
+	return a.decideWithRequest(ctx, key, permissions, shown, length, title, message, prompt, uiApprovalRequest{}, forceAsk)
+}
+
+func (a *hostApprovals) decideWithRequest(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt remoteApprovalPrompt, uiReq uiApprovalRequest, forceAsk bool) error {
 	// A request the dialog cannot show faithfully is one the user cannot
 	// judge: control and invisible format characters can hide part of it.
 	if strings.ContainsFunc(shown, func(r rune) bool {
@@ -177,8 +237,14 @@ func (a *hostApprovals) decideWithOptions(ctx context.Context, key string, permi
 	if a.remoteAsk != nil {
 		scope, answered = a.remoteAsk(ctx, prompt)
 	}
+	if !answered && a.uiAsk != nil && uiReq.Kind != "" {
+		scope, answered = a.uiAsk(ctx, uiReq)
+	}
 	if !answered && a.ask != nil {
 		scope, answered = a.ask(ctx, title, message)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	switch {
 	case !answered:
@@ -206,7 +272,20 @@ func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
 	return allowed || a.grants != nil && a.grants.allowed(key, permissions)
 }
 
-func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) string {
+// The remote protocol's command field is the complete display text, including
+// stdin, so previous desktop clients can show everything before approval.
+func hostCommandApprovalText(request hostbridge.CommandRequest, options string) string {
+	body := request.Command
+	if request.Stdin != "" {
+		body += "\n\n标准输入\n" + request.Stdin
+	}
+	if options != "" {
+		body += "\n\n运行选项\n" + options
+	}
+	return body
+}
+
+func hostApprovalMessage(request hostbridge.CommandRequest, body string, computerWide bool) string {
 	var header strings.Builder
 	if request.Project != "" {
 		header.WriteString("项目「" + filepath.Base(request.Project) + "」\n")
@@ -214,10 +293,6 @@ func hostApprovalMessage(request hostbridge.CommandRequest, computerWide bool) s
 	header.WriteString("目录　" + request.Dir)
 	if request.Shell != "" {
 		header.WriteString("\nShell　" + request.Shell)
-	}
-	body := request.Command
-	if request.Stdin != "" {
-		body += "\n\n标准输入\n" + request.Stdin
 	}
 	footer := "\n\n命令以你的用户权限运行，可以访问这台电脑上的任何内容。「始终允许」会记住对该项目的授权，以后在这个项目里运行命令不再询问；可以在插件页随时撤销。"
 	if computerWide || request.Project == "" {

@@ -7,6 +7,39 @@ code=$2
 scope=$3
 profile=${4:-legacy}
 action=${5:-start}
+if [[ $id == default && $action == restore-default ]]; then
+  # Archive only the original Electron profile. Account-specific Desktop
+  # homes, Claude Code data and the user's keyrings are separate.
+  sudo systemctl stop cage-claude-desktop.service
+  python3 - <<'PYRESTORE'
+import os
+import tempfile
+from pathlib import Path
+home = Path.home()
+profiles = [home / path for path in (".config/Claude", ".cache/Claude", ".local/share/Claude")]
+present = [path for path in profiles if os.path.lexists(path)]
+if present:
+    if any(source.parent.resolve() != source.parent for source in present):
+        raise OSError("Refusing to archive through a linked profile parent")
+    archives = home / ".local/share/cage/desktop-archives"
+    if archives.resolve() != archives:
+        raise OSError("Refusing to archive through a linked destination")
+    archives.mkdir(mode=0o700, parents=True, exist_ok=True)
+    archive = Path(tempfile.mkdtemp(prefix="default-", dir=archives))
+    moved = []
+    try:
+        for source in present:
+            dest = archive / source.relative_to(home)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(dest)
+            moved.append((source, dest))
+    except OSError:
+        for source, dest in reversed(moved):
+            dest.rename(source)
+        raise
+PYRESTORE
+  exit 0
+fi
 if [[ $id == default && $scope == delete ]]; then
   state=$(systemctl show --property=ActiveState --value cage-claude-desktop.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then

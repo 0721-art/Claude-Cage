@@ -52,6 +52,9 @@ func (list claudeAccountList) validateDesktopBindings() error {
 			return errors.New("Desktop 名称记录无效")
 		}
 	}
+	if d := list.RestoredDefault; d != nil && (!list.hasDefaultDesktop() || used["default"] || (d.AccountID != "" && list.find(d.AccountID) == nil)) {
+		return errors.New("已恢复的默认 Desktop 记录无效")
+	}
 	if list.DefaultDesktopRemoved {
 		if used["default"] || list.DesktopLabels["default"] != "" || list.DesktopRedirects["default"] != "" {
 			return errors.New("已删除的默认 Desktop 记录无效")
@@ -145,6 +148,7 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	}
 	if id == "default" {
 		list.DefaultDesktopRemoved = true
+		list.RestoredDefault = nil
 		if owner := list.desktopOwner("default"); owner != nil {
 			owner.DesktopInstanceID = ""
 			owner.DesktopStatus = ""
@@ -196,6 +200,61 @@ func (list *claudeAccountList) createDesktop(account string) (desktopEntry, erro
 		a.DesktopInstanceID = id
 	}
 	return list.desktopEntry(a.DesktopInstanceID), nil
+}
+
+// Only the host workbench explicitly recreates the legacy desktop. Paired
+// phones continue to attach to the default display, never to an account pane.
+func (s *Server) restoreDefaultDesktop(w http.ResponseWriter, r *http.Request) {
+	if !s.hasTrustedView(r) {
+		http.Error(w, "请从本机工作台恢复默认 Desktop", http.StatusForbidden)
+		return
+	}
+	var input struct {
+		Confirm bool `json:"confirm"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !input.Confirm {
+		http.Error(w, "请确认恢复默认 Desktop", http.StatusBadRequest)
+		return
+	}
+	if !s.accountDesktopsSupported() {
+		http.Error(w, "此环境尚未支持独立 Desktop", http.StatusNotImplemented)
+		return
+	}
+	if !s.vmRunning() {
+		http.Error(w, "请先启动环境", http.StatusConflict)
+		return
+	}
+	if !s.op.TryLock() {
+		http.Error(w, "另一个操作仍在进行，请稍候", http.StatusConflict)
+		return
+	}
+	defer s.op.Unlock()
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	if !list.hasDefaultDesktop() {
+		if err := s.changeAccountDesktop(s.operationContext(), "default", claudeAccount{}, "restore-default"); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		list.DefaultDesktopRemoved = false
+		list.RestoredDefault = &restoredDefaultDesktop{}
+		delete(list.DesktopRedirects, "default")
+		if err := s.saveClaudeAccounts(list); err != nil {
+			requestError(w, err)
+			return
+		}
+		s.desktopStatus.invalidate()
+	}
+	jsonReply(w, list.desktopEntry("default"))
 }
 
 func (s *Server) newAccountDesktop(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +439,16 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if subject == "" || observation.Organization == "" {
 		return false, id, false
 	}
+	if id == "default" && list.RestoredDefault != nil {
+		target := list.accountForDesktopLogin(list.bySubject(subject), observation)
+		if list.RestoredDefault.AccountID == target.ID {
+			return false, id, false
+		}
+		// Restart this display with the observed account's Code profile and
+		// network, leaving its independently registered display untouched.
+		list.RestoredDefault.AccountID = target.ID
+		return true, id, true
+	}
 	if owner != nil && claudeIdentityHash(owner.Email, owner.Organization) == subject {
 		if owner.DesktopStatus != "ready" {
 			owner.DesktopStatus = "ready"
@@ -412,13 +481,9 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if list.PendingDesktop == id {
 		list.PendingDesktop = ""
 	}
-	target := list.bySubject(subject)
-	existingCodeProfile := id == "default" && target != nil && validClaudeID(target.guestID())
-	if target == nil {
-		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: observation.email(), Email: observation.email(), Organization: observation.Organization})
-		target = &list.Accounts[len(list.Accounts)-1]
-	}
-	list.undismissDefault(subject)
+	existing := list.bySubject(subject)
+	existingCodeProfile := id == "default" && existing != nil && validClaudeID(existing.guestID())
+	target := list.accountForDesktopLogin(existing, observation)
 	dest := target.DesktopInstanceID
 	if dest != "" && dest != id {
 		if list.DesktopRedirects == nil {
@@ -438,6 +503,15 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	target.DesktopStatus = "ready"
 	// The default Desktop needs a new process to read the existing Code profile.
 	return true, id, owner != nil || target.ProxyNodeID != "" || existingCodeProfile
+}
+
+func (list *claudeAccountList) accountForDesktopLogin(target *claudeAccount, observation claudeGuestSnapshot) *claudeAccount {
+	if target == nil {
+		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: observation.email(), Email: observation.email(), Organization: observation.Organization})
+		target = &list.Accounts[len(list.Accounts)-1]
+	}
+	list.undismissDefault(observation.subject())
+	return target
 }
 
 func (s *Server) inspectDesktops(ctx context.Context) (map[string]desktopObservation, error) {
@@ -615,6 +689,9 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 	const override = directory + "/40-account.conf"
 	const marker = directory + "/account-scope"
 	account := list.desktopOwner("default")
+	if list.RestoredDefault != nil {
+		account = list.find(list.RestoredDefault.AccountID)
+	}
 	if account == nil {
 		return "sudo rm -f -- " + override + " " + marker + "\n", nil
 	}
@@ -627,6 +704,12 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		mode = "node"
 		ns := "net-" + account.ID
 		config += "NetworkNamespacePath=/run/netns/" + ns + "\nBindReadOnlyPaths=/etc/netns/" + ns + "/resolv.conf:/etc/resolv.conf /etc/netns/" + ns + "/nsswitch.conf:/etc/nsswitch.conf\nInaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket\n"
+	} else if account.DesktopDedicatedNetwork && validClaudeID(account.DesktopInstanceID) {
+		mode = "dedicated"
+		ns := "desktop-" + account.DesktopInstanceID
+		config += "NetworkNamespacePath=/run/netns/" + ns + "\nBindReadOnlyPaths=/etc/netns/" + ns + "/resolv.conf:/etc/resolv.conf\nInaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/dbus/system_bus_socket -/run/nscd/socket\n"
+	} else if account.DesktopDedicatedNetwork && list.RestoredDefault != nil {
+		return "", errors.New("此账号的专属网络尚未就绪")
 	}
 	subject := claudeIdentityHash(account.Email, account.Organization)
 	return "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
