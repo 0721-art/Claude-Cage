@@ -195,14 +195,13 @@ func expandHomePath(raw string) (string, error) {
 }
 
 func (c Command) fallbackBaseDir() (string, error) {
-	if c.Dirs != nil {
+	if c.DefaultDir != nil {
+		if dir := c.DefaultDir(); strings.TrimSpace(dir) != "" {
+			return dir, nil
+		}
+	} else if c.Dirs != nil {
 		if dirs := c.Dirs(); len(dirs) > 0 && strings.TrimSpace(dirs[0]) != "" {
 			return dirs[0], nil
-		}
-	}
-	if c.DefaultDir != nil {
-		if dir := strings.TrimSpace(c.DefaultDir()); dir != "" {
-			return dir, nil
 		}
 	}
 	home, err := os.UserHomeDir()

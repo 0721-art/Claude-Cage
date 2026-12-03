@@ -1,10 +1,12 @@
 """Temporary fixtures only; never inspect the actual user's home."""
 import importlib.util
 import json
+import os
 import runpy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("host_tools_config", Path(__file__).with_name("host_tools_config.py"))
 config = importlib.util.module_from_spec(spec)
@@ -225,7 +227,7 @@ class HostToolsConfigTests(unittest.TestCase):
         desktop = data / "claude_desktop_config.json"
         desktop.write_text(json.dumps({"mcpServers": {"computer": own}}))
         config.configure(self.home, "computer", ENTRY, "", True)
-        self.assertNotIn("allow", json.loads(settings.read_text())["permissions"])
+        self.assertEqual(json.loads(settings.read_text()), {})
         self.assertEqual(json.loads(desktop.read_text())["mcpServers"]["computer"], own)
         account = self.home / ".local/share/cage/claude-accounts/new/config"
         account.mkdir(parents=True)
@@ -235,7 +237,202 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertEqual(json.loads(settings.read_text()), {})
         self.assertEqual(json.loads((account / "settings.json").read_text()), {})
 
-    def test_host_mode_denies_guest_bash_and_restores_cleanly(self):
+    def write_json(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    def test_host_tools_leave_bash_permissions_untouched(self):
+        account = self.home / ".local/share/workbench/claude-accounts/work/config/settings.json"
+        self.write_json(account, {"permissions": {"deny": ["Bash"]}})
+        for action in (config.configure, config.unconfigure):
+            if action == config.configure:
+                action(self.home, "computer", ENTRY, "# relay")
+            else:
+                action(self.home, "computer", ENTRY)
+            self.assertFalse((self.home / ".claude/settings.json").exists())
+            self.assertFalse((self.home / ".config/mcp-relay/host-mode.json").exists())
+            self.assertEqual(json.loads(account.read_text())["permissions"]["deny"], ["Bash"])
+
+    def test_upgrade_preserves_user_rules_and_retires_inherited_denials(self):
+        common = self.home / ".claude/settings.json"
+        root = self.home / ".local/share/workbench"
+        former = root.with_name("cage")
+        direct = root / "claude-accounts/one/config/settings.json"
+        inherited = root / "claude-accounts/two/config/settings.json"
+        own = root / "claude-accounts/three/config/settings.json"
+        desktop = self.home / ".local/share/desktop-profiles/one/code/settings.json"
+        old_permissions = {"deny": ["Bash"], "allow": ["Read"]}
+        for path in (common, direct, inherited, own, desktop):
+            self.write_json(path, {"permissions": dict(old_permissions)})
+        former.symlink_to(root, target_is_directory=True)
+        baseline = inherited.parents[1] / "shared-settings.json"
+        self.write_json(baseline, {"keys": {"permissions": old_permissions}, "other": 1})
+        self.write_json(inherited, {"permissions": {"deny": ["Bash", "WebFetch"], "allow": ["Read"]}})
+        self.write_json(desktop, {"permissions": {"deny": ["Bash", "Bash", "Bash(git *)"]}})
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        self.write_json(state, {"managed": [str(common), str(former / direct.relative_to(root)), str(desktop)]})
+
+        config.configure(self.home, "computer", ENTRY, "# relay")
+        config.configure(self.home, "computer", ENTRY, "# relay")
+        for path in (common, direct):
+            self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Read"]}})
+        self.assertEqual(json.loads(inherited.read_text())["permissions"]["deny"], ["WebFetch"])
+        self.assertEqual(json.loads(baseline.read_text()), {"keys": {"permissions": {"allow": ["Read"]}}, "other": 1})
+        self.assertEqual(json.loads(own.read_text())["permissions"], old_permissions)
+        self.assertEqual(json.loads(desktop.read_text())["permissions"]["deny"], ["Bash", "Bash(git *)"])
+        self.assertFalse(state.exists())
+
+    def test_mixed_permission_journal_retires_only_owned_bash_and_obsolete_approval(self):
+        common = self.home / ".claude/settings.json"
+        terminal = "mcp__terminal__run_in_terminal"
+        obsolete = "mcp__computer__run_command"
+        allowed = "mcp__computer__read_local_file"
+        self.write_json(common, {"permissions": {
+            "deny": ["WebFetch", "Bash", terminal, "Bash"],
+            "allow": [obsolete, allowed], "ask": ["Read"],
+        }})
+        state = config.host_mode_state_file(self.home)
+        self.write_json(state, {"rules": {str(common): {"deny": ["Bash", terminal], "allow": [obsolete]}}})
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        self.assertEqual(json.loads(common.read_text())["permissions"], {
+            "deny": ["WebFetch", terminal, "Bash"], "allow": [allowed], "ask": ["Read"],
+        })
+        self.assertEqual(json.loads(state.read_text()), {"rules": {str(common): {"deny": [terminal]}}})
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(common.read_text())["permissions"], {
+            "deny": ["WebFetch", "Bash"], "allow": [allowed], "ask": ["Read"],
+        })
+        self.assertFalse(state.exists())
+
+    def test_account_launch_after_migration_keeps_the_users_additional_rule(self):
+        common = self.home / ".claude/settings.json"
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        self.write_json(common, {"permissions": {"deny": ["Bash"]}})
+        self.write_json(state, {"managed": [str(common)]})
+        source = Path(__file__).resolve().parents[1] / "cage/claude-account.py"
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            account = runpy.run_path(str(source))
+            base = account["profile"]("0" * 24)
+            profile = base / "config/settings.json"
+            profile.parent.mkdir(parents=True)
+            account["shared_profile_resources"](base)
+            settings = json.loads(profile.read_text())
+            self.assertEqual(settings["permissions"]["deny"], ["Bash"])
+            settings["permissions"]["deny"].append("WebFetch")
+            self.write_json(profile, settings)
+
+            config.configure(self.home, "computer", ENTRY, "# relay")
+            self.assertEqual(json.loads(profile.read_text())["permissions"]["deny"], ["WebFetch"])
+            account["shared_profile_resources"](base)
+            self.assertEqual(json.loads(profile.read_text())["permissions"]["deny"], ["WebFetch"])
+        self.assertEqual(json.loads(common.read_text()), {})
+        self.assertFalse(state.exists())
+
+    def test_unreadable_inheritance_does_not_delay_other_profiles(self):
+        common = self.home / ".claude/settings.json"
+        account = self.home / ".local/share/workbench/claude-accounts/work"
+        profile = account / "config/settings.json"
+        baseline = account / "shared-settings.json"
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        rules = {"permissions": {"deny": ["Bash"]}}
+        self.write_json(common, rules)
+        self.write_json(profile, rules)
+        self.write_json(state, {"managed": [str(common)]})
+        baseline.write_text("{")
+        config.configure(self.home, "computer", ENTRY, "# relay")
+        self.assertEqual(json.loads(common.read_text()), {})
+        self.assertEqual(json.loads(profile.read_text()), rules)
+        self.assertTrue(state.with_name("host-mode-bash-migration.json").exists())
+        self.write_json(baseline, {"keys": rules})
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(profile.read_text()), {})
+        self.assertEqual(json.loads(baseline.read_text()), {"keys": {}})
+        self.assertFalse(state.exists())
+
+    def test_edits_made_during_migration_survive_retry(self):
+        common = self.home / ".claude/settings.json"
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        self.write_json(common, {"permissions": {"deny": ["Bash"]}})
+        self.write_json(state, {"managed": [str(common)]})
+        write = config.write_private
+
+        def user_edits(path, *args, **kwargs):
+            if path == common:
+                self.write_json(common, {"permissions": {"deny": ["Bash", "WebFetch"]}})
+            return write(path, *args, **kwargs)
+
+        with patch.object(config, "write_private", side_effect=user_edits):
+            config.configure(self.home, "computer", ENTRY, "# relay")
+        self.assertEqual(json.loads(common.read_text())["permissions"]["deny"], ["Bash", "WebFetch"])
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(common.read_text())["permissions"]["deny"], ["WebFetch"])
+        self.assertFalse(state.exists())
+
+    def test_interrupted_completion_keeps_a_second_bash_on_retry(self):
+        common = self.home / ".claude/settings.json"
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        self.write_json(common, {"permissions": {"deny": ["Bash", "Bash"]}})
+        self.write_json(state, {"managed": [str(common)]})
+        unlink = Path.unlink
+
+        def interrupted(path, *args, **kwargs):
+            if path == state.with_name("host-mode-bash-migration.json"):
+                raise OSError("interrupted")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", interrupted):
+            self.assertFalse(config.sync_host_mode(self.home, "computer", ENTRY, False))
+        self.assertTrue(config.sync_host_mode(self.home, "computer", ENTRY, False))
+        self.assertEqual(json.loads(common.read_text())["permissions"]["deny"], ["Bash"])
+        self.assertFalse(state.exists())
+
+    def test_coexisting_directories_restore_only_the_recorded_profile(self):
+        root = self.home / ".local/share"
+        old = root / "cage/claude-accounts/work/config/settings.json"
+        new = root / "workbench/claude-accounts/work/config/settings.json"
+        rules = {"permissions": {"deny": ["Bash"]}}
+        self.write_json(old, rules)
+        self.write_json(new, rules)
+        self.write_json(self.home / ".config/mcp-relay/host-mode.json", {"managed": [str(old)]})
+        config.configure(self.home, "computer", ENTRY, "# relay")
+        self.assertEqual(json.loads(old.read_text()), {})
+        self.assertEqual(json.loads(new.read_text()), rules)
+
+    def test_resuming_migration_only_edits_regular_profile_files(self):
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        common = self.home / ".claude/settings.json"
+        outside = self.home / "unrelated"
+        rules = {"permissions": {"deny": ["Bash"]}}
+        self.write_json(outside / "settings.json", rules)
+        common.parent.mkdir()
+        common.symlink_to(outside / "settings.json")
+        account = self.home / ".local/share/workbench/claude-accounts/work"
+        account.mkdir(parents=True)
+        (account / "config").symlink_to(outside, target_is_directory=True)
+        self.write_json(state, {"remaining": {str(p): 0 for p in (
+            common, account / "config/settings.json", outside / "settings.json")}})
+        self.assertTrue(config.sync_host_mode(self.home, "computer", ENTRY, False))
+        self.assertTrue(common.is_symlink())
+        self.assertEqual(json.loads((outside / "settings.json").read_text()), rules)
+
+    def test_disabled_host_tools_retry_until_settings_can_be_restored(self):
+        common = self.home / ".claude/settings.json"
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        self.write_json(state, {"managed": [str(common)]})
+        common.parent.mkdir()
+        common.write_text("{")
+        config.configure(self.home, "computer", ENTRY, "# relay")
+        self.assertTrue(state.with_name("host-mode-bash-migration.json").exists())
+        with self.assertRaises(RuntimeError):
+            config.unconfigure(self.home, "computer", ENTRY)
+        self.assertNotIn("mcpServers", json.loads((self.home / ".claude.json").read_text()))
+        self.write_json(common, {"permissions": {"deny": ["WebFetch", "Bash"]}})
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(common.read_text())["permissions"]["deny"], ["WebFetch"])
+        self.assertFalse(state.exists())
+
+
+    def test_host_mode_keeps_guest_bash_and_restores_only_its_terminal_rules(self):
         default_settings = self.home / ".claude/settings.json"
         default_settings.parent.mkdir(parents=True)
         default_settings.write_text(json.dumps({"theme": "dark", "permissions": {"deny": ["WebFetch"]}}))
@@ -252,7 +449,7 @@ class HostToolsConfigTests(unittest.TestCase):
 
         self.assertEqual(
             json.loads(default_settings.read_text()),
-            {"theme": "dark", "permissions": {"deny": ["WebFetch", "Bash", "mcp__terminal__run_in_terminal"]}},
+            {"theme": "dark", "permissions": {"deny": ["WebFetch", "mcp__terminal__run_in_terminal"]}},
         )
         self.assertEqual(
             json.loads((account / "settings.json").read_text()),
@@ -260,11 +457,11 @@ class HostToolsConfigTests(unittest.TestCase):
         )
         self.assertEqual(
             json.loads((desktop_code / "settings.json").read_text()),
-            {"permissions": {"deny": ["Bash", "mcp__terminal__run_in_terminal"]}},
+            {"permissions": {"deny": ["mcp__terminal__run_in_terminal"]}},
         )
 
         # Turning off commands plugin (host_mode=False) while keeping MCP removes
-        # only the Bash deny rules we added.
+        # only the terminal rules added by the plugin.
         config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=False)
         self.assertEqual(
             json.loads(default_settings.read_text()),
@@ -277,7 +474,7 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertEqual(json.loads((desktop_code / "settings.json").read_text()), {})
         self.assertFalse((self.home / ".config/mcp-relay/host-mode.json").exists())
 
-        # Re-enable then unconfigure completely removes both MCP and managed Bash deny.
+        # Re-enable then unconfigure removes both MCP and the managed terminal rule.
         config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertEqual(
