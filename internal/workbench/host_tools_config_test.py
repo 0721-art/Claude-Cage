@@ -471,6 +471,31 @@ class HostToolsConfigTests(unittest.TestCase):
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertEqual(json.loads(settings.read_text()), user)
 
+    def test_client_writing_the_exact_pending_settings_keeps_ownership(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                home = self.home / ("existing" if existing else "new")
+                settings = home / ".claude/settings.json"
+                settings.parent.mkdir(parents=True)
+                if existing:
+                    self.write_json(settings, {"theme": "dark"})
+                write = config.write_private
+
+                def client_finishes_first(path, text, *args, **kwargs):
+                    if path == settings:
+                        path.write_text(text)
+                    return write(path, text, *args, **kwargs)
+
+                with patch.object(config, "write_private", client_finishes_first):
+                    with self.assertRaises(OSError):
+                        config.configure(home, "computer", ENTRY, "# relay", host_mode=True)
+                user = settings.read_bytes()
+                self.assertEqual(json.loads(user)["permissions"], {"deny": ["mcp__terminal__run_in_terminal"]})
+                config.configure(home, "computer", ENTRY, "# relay", host_mode=True)
+                config.unconfigure(home, "computer", ENTRY)
+                self.assertEqual(settings.read_bytes(), user)
+                self.assertFalse(config.host_mode_state_file(home).exists())
+
     def test_terminal_rule_revoke_retries_when_the_client_changes_its_settings(self):
         settings = self.home / ".claude/settings.json"
         config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)

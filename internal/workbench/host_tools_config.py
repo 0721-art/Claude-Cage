@@ -43,10 +43,13 @@ MISSING = object()
 def write_private(path, text, mode=0o600, *, original=None):
     """Replaces path in one step; returns whether its content changed."""
     try:
-        if path.read_text(encoding="utf-8") == text:
-            return False
-    except (FileNotFoundError, ValueError):
-        pass
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = MISSING
+    if original is not None and current != original:
+        raise OSError("client settings changed during synchronization")
+    if current == text.encode("utf-8"):
+        return False
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
