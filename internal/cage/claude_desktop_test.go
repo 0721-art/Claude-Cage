@@ -405,6 +405,7 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 		wantNewURL string
 	}{
 		{"default-desktop-en-update", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/desktop-update"}, ""},
+		{"active-desktop-runtime-alias", "legacy-runtime", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/desktop-update"}, ""},
 		{"default-desktop-zh-update", "/run/desktop-session", "https://code.claude.com/docs/zh-CN/desktop-linux/#update", http.StatusOK, []string{"/desktop-update"}, ""},
 		{"default-desktop-unlocalized-query", "/run/desktop-session", "https://code.claude.com/docs/desktop-linux?source=app#update", http.StatusOK, []string{"/desktop-update"}, ""},
 		{"fallback-when-no-workbench", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusConflict, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
@@ -418,6 +419,20 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			runtimeDir := filepath.Join(dir, "desktop-session")
+			if err := os.Mkdir(runtimeDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			activeRuntime := runtimeDir
+			switch tc.runtimeDir {
+			case "legacy-runtime":
+				activeRuntime = filepath.Join(dir, "legacy-desktop")
+				if err := os.Symlink(runtimeDir, activeRuntime); err != nil {
+					t.Fatal(err)
+				}
+			case "/tmp/shell-session":
+				activeRuntime = filepath.Join(dir, "shell-session")
+			}
 			type request struct{ Path, Auth, URL string }
 			var got []request
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -446,10 +461,11 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := strings.ReplaceAll(guestOpen, "/etc/workbench/browser-control.json", config)
+			script = strings.ReplaceAll(script, "/run/desktop-session", runtimeDir)
 			script = strings.ReplaceAll(script, "http://127.0.0.1:18500", server.URL)
 			script = strings.ReplaceAll(script, "/usr/bin/node", "\"$TEST_NODE\"")
 			cmd := exec.Command("sh", "-c", script, "open", tc.url)
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_NODE="+node, "XDG_RUNTIME_DIR="+tc.runtimeDir)
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "HOME="+dir, "TEST_NODE="+node, "XDG_RUNTIME_DIR="+activeRuntime)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
@@ -471,7 +487,7 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 func TestGuestOpenClaudeDesktopUpdateIsolatedNamespace(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()
-	runtimeDir := filepath.Join(dir, "cage-desktop")
+	runtimeDir := filepath.Join(dir, "desktop-session")
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +544,7 @@ func TestDesktopAuthBrowserRoutesClaudeDesktopUpdateLink(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			opener := filepath.Join(dir, "cage-open")
+			opener := filepath.Join(dir, "xdg-open")
 			openerLog := filepath.Join(dir, "opener.log")
 			sudoLog := filepath.Join(dir, "sudo.log")
 			chromeLog := filepath.Join(dir, "chromium.log")

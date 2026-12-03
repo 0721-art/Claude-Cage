@@ -109,7 +109,7 @@ case "${1:-}" in
     # Claude Desktop on Linux links its "Update available" button to the Linux
     # update docs. Route that click to Cage's in-app updater when connected,
     # and fall back to opening the documentation page if signaling fails.
-    if [ -z "$route$account$login" ] && [ "${XDG_RUNTIME_DIR:-}" = /run/desktop-session ] && is_claude_desktop_update_url "$1"; then
+    if [ -z "$route$account$login" ] && [ "${XDG_RUNTIME_DIR:-}" -ef /run/desktop-session ] && is_claude_desktop_update_url "$1"; then
       update_mode=shared
       if [ -s "$XDG_RUNTIME_DIR/account-scope" ]; then
         read -r _ update_mode _ < "$XDG_RUNTIME_DIR/account-scope" || :
