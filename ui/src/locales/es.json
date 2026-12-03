@@ -3669,5 +3669,18 @@
   "允许一次": "Permitir una vez",
   "环境目录已不存在": "La carpeta del entorno ya no existe",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La sesión de esta computadora sigue activa. Elige una carpeta local que todavía exista y Cage creará el entorno de nuevo allí. Los datos anteriores del entorno no se pueden recuperar.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar.",
+  "等待审批": "Pendiente de aprobación",
+  "任务已结束，短暂保持唤醒": "Tarea finalizada, se mantiene activo unos instantes",
+  "Agent 空闲": "Agente inactivo",
+  "电量过低，已暂停": "En pausa por batería baja",
+  "Agent 工作时保持唤醒": "Evitar el reposo mientras trabaja el agente",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "El Mac puede seguir ejecutando tareas locales de Claude Code o Codex CLI con la pantalla apagada.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "La protección está desactivada. El Mac puede entrar en reposo.",
+  "配对期间始终保持唤醒": "Siempre que haya un teléfono emparejado",
+  "仅在 Agent 工作时": "Solo mientras trabaja el agente",
+  "Agent 防休眠已生效": "El agente impide el reposo",
+  "Agent 当前未阻止休眠": "El agente no impide el reposo en este momento",
+  "有效至 {0}": "Hasta las {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "El teléfono emparejado mantiene activo el equipo. La pantalla puede apagarse normalmente."
 }

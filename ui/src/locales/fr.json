@@ -3669,5 +3669,18 @@
   "允许一次": "Autoriser une fois",
   "环境目录已不存在": "Le dossier de l'environnement n'existe plus",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La session sur cet ordinateur est toujours ouverte. Choisissez un dossier local qui existe encore : Cage y recréera l'environnement. Les anciennes données d'environnement ne peuvent pas être récupérées.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Le dossier de stockage de l'environnement n'existe plus. Choisissez un dossier local qui existe encore, puis relancez."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Le dossier de stockage de l'environnement n'existe plus. Choisissez un dossier local qui existe encore, puis relancez.",
+  "等待审批": "En attente d’approbation",
+  "任务已结束，短暂保持唤醒": "Tâche terminée, maintien temporaire en éveil",
+  "Agent 空闲": "Agent inactif",
+  "电量过低，已暂停": "En pause, batterie faible",
+  "Agent 工作时保持唤醒": "Garder le Mac éveillé pendant le travail de l’agent",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "Quand Claude Code ou Codex CLI exécute une tâche locale, le Mac continue de fonctionner même si l’écran s’éteint.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "Le maintien en éveil est désactivé. Le Mac peut se mettre en veille.",
+  "配对期间始终保持唤醒": "Toujours garder le Mac éveillé pendant le jumelage",
+  "仅在 Agent 工作时": "Uniquement pendant le travail de l’agent",
+  "Agent 防休眠已生效": "L’agent empêche la mise en veille",
+  "Agent 当前未阻止休眠": "L’agent n’empêche pas la mise en veille actuellement",
+  "有效至 {0}": "Jusqu’à {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Le téléphone jumelé garde l’ordinateur éveillé. L’écran peut s’éteindre normalement."
 }

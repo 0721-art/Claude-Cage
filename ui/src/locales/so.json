@@ -3669,5 +3669,18 @@
   "允许一次": "Oggolow hal mar",
   "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow.",
+  "等待审批": "Sugaya oggolaansho",
+  "任务已结束，短暂保持唤醒": "Hawshu way dhammaatay, kombiyuutarku muddo gaaban ayuu soo jeedi doonaa",
+  "Agent 空闲": "Wakiilku wax shaqo ah ma hayo",
+  "电量过低，已暂停": "Waxaa loo hakiyey baytariga oo hooseeya",
+  "Agent 工作时保持唤醒": "Mac ha soo jeedo inta wakiilku shaqaynayo",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "Inta Claude Code ama Codex CLI uu hawl maxalli ah fulinayo, Mac wuu sii shaqayn karaa iyadoo shaashaddu dansan tahay.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "Soo jeedinta waa la damiyey. Mac wuu seexan karaa.",
+  "配对期间始终保持唤醒": "Ha soo jeedo mar kasta oo telefoon ku lammaan yahay",
+  "仅在 Agent 工作时": "Keliya inta wakiilku shaqaynayo",
+  "Agent 防休眠已生效": "Wakiilku wuxuu ka hortagayaa hurdada",
+  "Agent 当前未阻止休眠": "Wakiilku hadda kama hortagayo hurdada",
+  "有效至 {0}": "Ilaa {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Telefoonka lammaan ayaa kombiyuutarka soo jeedinaya. Shaashaddu sidii caadiga ahayd way dami kartaa."
 }
