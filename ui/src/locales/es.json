@@ -3669,5 +3669,13 @@
   "允许一次": "Permitir una vez",
   "环境目录已不存在": "La carpeta del entorno ya no existe",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La sesión de esta computadora sigue activa. Elige una carpeta local que todavía exista y Cage creará el entorno de nuevo allí. Los datos anteriores del entorno no se pueden recuperar.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "La carpeta de almacenamiento del entorno ya no existe. Elige una carpeta local que todavía exista y vuelve a iniciar.",
+  "项目外观": "Apariencia del proyecto",
+  "颜色": "Color",
+  "图标": "Icono",
+  "紫色": "Morado",
+  "代码": "Código",
+  "文档": "Documentos",
+  "实验": "Experimento",
+  "仅改变侧栏中的显示，不会修改文件夹名称或系统设置": "Solo cambia cómo se muestra en la barra lateral; no modifica el nombre de la carpeta ni la configuración del sistema"
 }
