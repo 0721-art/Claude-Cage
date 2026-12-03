@@ -21,7 +21,7 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := `printf '%s\n' 'argument with spaces; $(not-executed)' >> command-result`
-	cmd := exec.Command("bash", "-c", terminalScript(dir, "claude", command))
+	cmd := exec.Command("bash", "-c", terminalScript(dir, "claude", command, ""))
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	cmd.Stdin = strings.NewReader("printf shell-returned > shell-result\nexit\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -34,6 +34,29 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 	b, err = os.ReadFile(filepath.Join(dir, "shell-result"))
 	if err != nil || string(b) != "shell-returned" {
 		t.Fatalf("terminal did not return to shell: %q, %v", b, err)
+	}
+}
+
+func TestNewTerminalReceivesRegisteredID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guest Bash integration runs on Unix")
+	}
+	work := t.TempDir()
+	inherited := strings.Repeat("a", 32)
+	registered := strings.Repeat("b", 32)
+	for _, tc := range []struct{ name, id, want string }{
+		{"tracked", registered, registered},
+		{"untracked", "", inherited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := terminalEnvironment(work, tc.id) + `bash -c 'printf %s "$TERM_SESSION_ID"'`
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "TERM_SESSION_ID="+inherited)
+			got, err := cmd.Output()
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("guest terminal ID %q, want %q: %v", got, tc.want, err)
+			}
+		})
 	}
 }
 
@@ -116,7 +139,7 @@ func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T)
 	} {
 		home := tc.home
 		work := t.TempDir()
-		cmd := exec.Command("bash", "-c", managedClaudeTerminalScript(work, `printf '%s' "$CLAUDE_CONFIG_DIR/$ACCOUNT_PROFILE_ID/$ACCOUNT_SUBJECT" > observed`, tc.guestID, "expected", false))
+		cmd := exec.Command("bash", "-c", managedClaudeTerminalScript(work, `printf '%s' "$CLAUDE_CONFIG_DIR/$ACCOUNT_PROFILE_ID/$ACCOUNT_SUBJECT" > observed`, tc.guestID, "expected", false, ""))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CLAUDE_CONFIG_DIR=" + home + "/custom-config"}
 		cmd.Stdin = strings.NewReader("exit\n")
 		if b, err := cmd.CombinedOutput(); err != nil {

@@ -2,6 +2,8 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,5 +285,60 @@ func TestHostModeAlwaysGrantCoversArbitraryDirsFilesAndLongCommands(t *testing.T
 	}
 	if s.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
 		t.Fatal("computer-wide commands grant survived revoke")
+	}
+}
+
+func TestConfirmedHostModeSwitchAndRevoke(t *testing.T) {
+	s := testServer(t)
+	s.preferences.HostPluginsOff = hostCommandsPlugin
+	change := func(body string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.setHostTools(response, trustedPluginRequest(s, "POST", "/api/host-tools", body))
+		if response.Code != 200 {
+			t.Fatalf("plugin update: %d %s", response.Code, response.Body.String())
+		}
+	}
+	builtin := func() hostPluginView { return s.hostToolsView().Plugins[0] }
+	change(`{"enabled":true}`)
+	if builtin().Always || builtin().Enabled {
+		t.Fatal("enabling the plugin service granted host mode")
+	}
+	change(`{"enabled":true,"plugin":"commands","on":true,"always":true}`)
+	if !builtin().Always || !builtin().Enabled {
+		t.Fatal("the confirmed switch did not enable and authorize host mode")
+	}
+	change(`{"plugin":"commands","on":false}`)
+	if builtin().Always || builtin().Enabled {
+		t.Fatal("turning off host mode kept its grant or tools")
+	}
+	change(`{"plugin":"commands","on":true}`)
+	if builtin().Always {
+		t.Fatal("a legacy client enabled unattended commands without explicit consent")
+	}
+	change(`{"plugin":"commands","always":true}`)
+	change(`{"enabled":false}`)
+	if builtin().Always {
+		t.Fatal("turning off the plugin service kept its host mode grant")
+	}
+}
+
+func TestFailedHostModeEnableRestoresPreferencesAndGrant(t *testing.T) {
+	s := testServer(t)
+	s.ready = true
+	s.preferences.HostTools = false
+	s.preferences.HostPluginsOff = hostCommandsPlugin
+	if err := os.Mkdir(filepath.Join(s.profile, "host-tools.token"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	s.setHostTools(response, trustedPluginRequest(s, "POST", "/api/host-tools", `{"enabled":true,"plugin":"commands","on":true,"always":true}`))
+	if response.Code == 200 || s.preferences.HostTools || s.preferences.HostPluginsOff != hostCommandsPlugin || s.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		t.Fatalf("failed switch left host mode enabled or authorized: %d", response.Code)
+	}
+	data, err := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
+	var prefs Preferences
+	if err != nil || json.Unmarshal(data, &prefs) != nil || prefs.HostTools || prefs.HostPluginsOff != hostCommandsPlugin {
+		t.Fatal("a restart would restore the failed switch", err)
 	}
 }

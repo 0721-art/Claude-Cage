@@ -469,28 +469,27 @@ func (m *claudeAccountManager) finish(id string, call *claudeRefresh, err error)
 // identity. Wait for it before requesting a post-login observation.
 func (s *Server) confirmClaudeLogin(ctx context.Context, id string) error {
 	m := &s.claudeAccounts
-	m.mu.Lock()
-	list, err := s.loadClaudeAccounts()
-	if err != nil {
+	err := s.refreshClaude(ctx, id, true)
+	if err != nil && !errors.Is(err, errClaudeAccessLost) {
+		// Raw registry and process errors may contain private paths or output.
+		notice := "未能确认 Claude 登录状态，请重新检查账号"
+		var probe *accountProbeError
+		var route *accountRouteError
+		switch {
+		case errors.As(err, &probe):
+			notice = probe.Error()
+		case errors.As(err, &route):
+			notice = route.Error()
+		case errors.Is(err, context.DeadlineExceeded):
+			notice = "读取账号状态超时，请确认环境已启动并检查 Claude Code"
+		}
+		m.mu.Lock()
+		if m.loginAccount == "" || m.loginAccount == id {
+			m.loginNotice = notice
+		}
 		m.mu.Unlock()
-		return err
 	}
-	for _, a := range list.Accounts {
-		if a.ProfileID == id && id != "" {
-			id = a.ID
-			break
-		}
-	}
-	prior := m.refreshing[id]
-	m.mu.Unlock()
-	if prior != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-prior.done:
-		}
-	}
-	return s.refreshClaude(ctx, id, true)
+	return err
 }
 
 // Login completion, panel polls, and manual refreshes share one probe per
@@ -502,33 +501,53 @@ func (s *Server) refreshClaudeAccount(ctx context.Context, id string) error {
 func (s *Server) refreshClaude(ctx context.Context, id string, finished bool) error {
 	m := &s.claudeAccounts
 	m.mu.Lock()
-	if call := m.refreshing[id]; call != nil {
+	var list claudeAccountList
+	var err error
+	for {
+		list, err = s.loadClaudeAccounts()
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		if finished {
+			// A poll can archive a draft under an existing account while
+			// its terminal is exiting. Resolve its current owner each time.
+			if id != "" && id == m.recoveredDraft {
+				id = m.recoveredOwner
+			}
+			for _, a := range list.Accounts {
+				if id != "" && a.ProfileID == id {
+					id = a.ID
+					break
+				}
+			}
+		}
+		call := m.refreshing[id]
+		if call == nil {
+			break
+		}
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-call.done:
-			return call.err
+			if !finished {
+				return call.err
+			}
 		}
-	}
-	list, err := s.loadClaudeAccounts()
-	if err == nil {
-		if a := list.find(id); a != nil && a.Source == "default" {
-			m.mu.Unlock()
-			_, _, err := s.inspectClaudeDefault(ctx, true)
-			return err
-		}
-	}
-	if err == nil && list.find(id) == nil && (id == "" || list.PendingLogin != id) {
-		err = errors.New("未找到 Claude 账号")
-	}
-	if err != nil {
-		m.mu.Unlock()
-		return err
+		m.mu.Lock()
 	}
 	guestID := id
 	if a := list.find(id); a != nil {
+		if a.Source == "default" {
+			m.mu.Unlock()
+			_, _, err = s.inspectClaudeDefault(ctx, true)
+			return err
+		}
 		guestID = a.guestID()
+	} else if id == "" || list.PendingLogin != id {
+		m.mu.Unlock()
+		return errors.New("未找到 Claude 账号")
 	}
 	call := m.claim(id)
 	m.mu.Unlock()
@@ -536,17 +555,19 @@ func (s *Server) refreshClaude(ctx context.Context, id string, finished bool) er
 	return call.err
 }
 
+const claudeAccountProbeTimeout = 20 * time.Second
+
 func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, call *claudeRefresh, finished bool) {
 	m := &s.claudeAccounts
 	var err error
-	var notice string
+	var notice, recoveredOwner string
 	defer func() { m.finish(id, call, err) }()
 	epoch, unlocked := s.account.access()
 	if !unlocked {
 		err = errClaudeAccessLost
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, claudeAccountProbeTimeout)
 	stop := context.AfterFunc(epoch, cancel)
 	defer func() { stop(); cancel() }()
 	reading, probeErr := s.probeClaude(ctx, guestID)
@@ -613,6 +634,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 						}
 						if recoveryErr == nil && recovered.subject() == reading.subject() {
 							err = list.observe(existing.ID, recovered, time.Now())
+							recoveredOwner = existing.ID
 							notice = "已恢复已有账号的登录，保留原目录、会话和参与设置"
 						} else {
 							notice = "此身份已在账号列表中，本次登录未更新原账号。请先等待该账号的 CLI 任务结束，并关闭仍使用它的终端，再从原账号卡片重新登录。"
@@ -652,7 +674,9 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && claudeIdentityHash(a.Email, a.Organization) != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)
 			if err == nil {
-				m.loginNotice = "已按 Claude 确认的身份归档"
+				if m.loginAccount == "" || m.loginAccount == id {
+					m.loginNotice = "已按 Claude 确认的身份归档"
+				}
 			}
 			return
 		} else {
@@ -660,8 +684,14 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 		}
 	}
 	if err == nil {
+		if finished && notice == "" && reading.subject() == "" {
+			notice = "本次登录未完成。"
+		}
 		err = s.saveClaudeAccounts(list)
-		if err == nil && notice != "" {
+		if err == nil && recoveredOwner != "" {
+			m.recoveredDraft, m.recoveredOwner = id, recoveredOwner
+		}
+		if err == nil && notice != "" && (m.loginAccount == "" || m.loginAccount == id || (m.loginAccount == m.recoveredDraft && m.recoveredOwner == id)) {
 			m.loginNotice = notice
 		}
 	}
