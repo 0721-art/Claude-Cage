@@ -42,7 +42,23 @@ const deviceValueMessages = [
 
 const memorySnapshot = "本次瞬时采样：可用物理内存 {0}，系统提交余量（提交上限减已提交量）{1}";
 
+// Codes of the browser's SSH connection failures (internal/workbench/
+// browser_ssh.go). Each is translated once as a whole message, whatever
+// operation failed; see the coded failure rule in localizeBackendMessage.
+export const browserSSHFailureCodes = [
+  "browser.ssh.forward",
+  "browser.ssh.host_key",
+  "browser.ssh.auth",
+  "browser.ssh.refused",
+  "browser.ssh.timeout",
+  "browser.ssh.unreachable",
+  "browser.ssh.handshake",
+  "browser.ssh.config",
+  "browser.ssh.failed",
+];
+
 export const backendMessageKeys = [
+  ...browserSSHFailureCodes,
   "客机磁盘空间不足，无法保存浏览器主页。请在设置的“环境与恢复”中查看客机磁盘用量并清理 APT 安装包缓存，再重新检测。",
   "无法读取客机磁盘用量",
   "安装包缓存未能清理，请确认 APT 空闲后重新盘点",
@@ -435,7 +451,7 @@ export function localizeBackendMessage(message, localize = translate) {
   }
   // A failure that carries a code is translated as a whole under that code;
   // the code stays visible, as it names the failure in any language.
-  if ((m = trimmed.match(/（代码 ([a-z0-9]+(?:[.-][a-z0-9]+)*)）$/))) {
+  if ((m = trimmed.match(/（代码 ([a-z0-9_]+(?:[.-][a-z0-9_]+)*)）$/))) {
     const coded = translateTemplate(localize, m[1]);
     if (coded) return `${coded} (${m[1]})`;
   }
