@@ -1,13 +1,10 @@
 """Package only the compiled runtime, public boot files and corresponding source."""
-import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
-import ssl
 import subprocess
 import sys
-import urllib.request
 
 from intel_qemu_patches import built_patches, sha256
 
@@ -88,29 +85,16 @@ for name in ("edk2-x86_64-code.fd", "edk2-i386-vars.fd", "bios-256k.bin", "kvmva
 provenance = {"qemu": "11.1.3", "patches": [], "dependencies": [], "sources": []}
 
 
-def https_context():
-    # python.org 安装的 Python 自带独立的 OpenSSL，没运行 Install Certificates.command
-    # 时一张 CA 都没有；此时改用 macOS 自带的 /etc/ssl/cert.pem，仍然校验证书。
-    context = ssl.create_default_context()
-    if context.cert_store_stats()["x509_ca"] == 0 and Path("/etc/ssl/cert.pem").is_file():
-        context.load_verify_locations("/etc/ssl/cert.pem")
-    return context
-
-
-def source_archive(name, url, digest=None):
+def source_archive(name, url, digest):
     target = licenses / "sources" / name
-    cached = cache / "downloads" / name
-    if not cached.exists():
-        if not url.startswith("https://"):
-            raise RuntimeError("Source archive requires HTTPS")
-        with urllib.request.urlopen(url, timeout=60, context=https_context()) as response, cached.open("xb") as output:
-            shutil.copyfileobj(response, output)
-    with cached.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    if digest and actual != digest:
-        raise RuntimeError("Corresponding source checksum mismatch: " + name)
-    shutil.copy2(cached, target)
-    provenance["sources"].append(dict(name=name, url=url, sha256=actual))
+    downloads = cache / "downloads"
+    build_script = Path(__file__).with_name("build-intel-macos-runtime.sh")
+    run("/bin/bash", "-c", 'source "$1"; download_to "$2" "$3" "$4" "$5"',
+        "source-download", build_script, downloads, name, url, digest)
+    # Cached downloads may be private to the builder. The public archive in
+    # the installed App inherits normal package file permissions.
+    shutil.copyfile(downloads / name, target)
+    provenance["sources"].append(dict(name=name, url=url, sha256=digest))
 
 
 source_archive("qemu-11.1.3.tar.xz", "https://download.qemu.org/qemu-11.1.3.tar.xz", QEMU_ARCHIVE_SHA256)
@@ -133,10 +117,11 @@ for keg, formula in formulae.items():
     source_archive(name, url[1], digest[1])
     shutil.copy2(formula, licenses / "sources" / formula.name)
     provenance["dependencies"].append(dict(name=keg.parent.name, version=keg.name))
-shutil.copy2(Path(__file__), licenses / "sources/package-intel-macos-runtime.py")
-shutil.copy2(Path(__file__).with_name("build-intel-macos-runtime.sh"), licenses / "sources/build-intel-macos-runtime.sh")
-shutil.copy2(Path(__file__).with_name("intel_qemu_patches.py"), licenses / "sources/intel_qemu_patches.py")
-(licenses / "NOTICE").write_text("QEMU is distributed under GPL-2.0. Corresponding source archives and build scripts are included in sources/; QEMU is built from qemu-11.1.3.tar.xz with the patches in sources/patches/qemu-intel-macos/ applied in name order. Firmware notices are supplied with QEMU's source archive. This runtime contains no guest system image.\n")
+build_scripts = licenses / "sources/scripts"
+build_scripts.mkdir()
+for name in ("build-intel-macos-runtime.sh", "package-intel-macos-runtime.py", "intel_qemu_patches.py"):
+    shutil.copy2(Path(__file__).with_name(name), build_scripts / name)
+(licenses / "NOTICE").write_text("QEMU is distributed under GPL-2.0. Corresponding source archives are in sources/. The build entry point is sources/scripts/build-intel-macos-runtime.sh. It applies the patches in sources/patches/qemu-intel-macos/ in name order. Firmware notices are supplied with QEMU's source archive. This runtime contains no guest system image.\n")
 (dest / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
 for executable in (runtime / "bin").iterdir():
     run("codesign", "--verify", "--strict", executable)
