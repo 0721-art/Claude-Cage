@@ -429,6 +429,7 @@ function App() {
       api("/browser/activate", { id: mixedBrowserId }).catch(error => setToast(error.message));
   }, [mixedBrowserId, status?.ready, browser.active]);
   const accountLogin = useRef("");
+  const loginAccount = useRef("");
   const accountBrowserLogin = useRef("");
   const tabsBeforeLogin = useRef("");
   const [enrollmentID, setEnrollmentID] = useState("");
@@ -782,6 +783,17 @@ function App() {
     const result = await action("/browser/internal-page", { mode, id });
     if (result) showBrowserResult(result);
   };
+  const showLoginTab = async (result) => {
+    if (result.desktop_instance_id) {
+      const catalog = await accountDesktops.refresh(true);
+      const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
+      if (entry) await accountDesktops.act(entry, "focus");
+      return;
+    }
+    showBrowserResult({
+      id: result.id, kind: "web", login: true, incognito: result.incognito !== false, title: "账号授权",
+    });
+  };
   const openSettingsPageResult = result => result.id ? showBrowserResult(result) : openBrowserPage(result.url, false);
   const openBrowser = () => {
     const tab =
@@ -829,7 +841,9 @@ function App() {
       kind: "claude-login", background_login: true,
       ...(id ? { claude_account_id: id } : { login_proxy_node: proxyNode || "" }),
     });
+    terminalListRevision.current++;
     accountLogin.current = result.id;
+    loginAccount.current = result.claude_account_id || id || "";
     accountBrowserLogin.current = browserProfile ? result.id : "";
     setEnrollmentID(result.id);
     setEnrollmentAccountID(result.claude_account_id || "");
@@ -1120,9 +1134,13 @@ function App() {
           }
           browserSnapshot.current = b;
           setBrowser((previous) => (sameState(previous, b) ? previous : b));
-          const enrollment = t.find(item => item.background_login);
+          const logins = t.filter(item => item.background_login);
+          const enrollment = accountLogin.current
+            ? logins.find(item => item.id === accountLogin.current && (item.claude_account_id || "") === loginAccount.current)
+            : logins.length === 1 ? logins[0] : undefined;
           if (enrollment) {
             accountLogin.current = enrollment.id;
+            loginAccount.current = enrollment.claude_account_id || "";
             setEnrollmentID(enrollment.id);
             setEnrollmentAccountID(enrollment.claude_account_id || "");
           } else if (accountLogin.current) {
@@ -2258,7 +2276,8 @@ function App() {
                     await action("/tailscale/install", {});
                   }} /> : <ClaudeAccountsPanel proxySources={proxy?.sources || []} desktopNetwork={status.account_desktops_supported} store={claudeProfiles} tabs={tabs} onConfirm={confirm}
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
-                  login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin} openAccountBrowser={openAccountBrowser} />}
+                  login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin} openAccountBrowser={openAccountBrowser}
+                  onLoginTab={showLoginTab} onStatus={notify} terminalVisible={windowVisible && !settingsOpen} />}
               </div>
             </main>
           )}
@@ -2360,17 +2379,7 @@ function App() {
                         <TerminalView
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
-                          onLoginTab={async (result) => {
-                            if (result.desktop_instance_id) {
-                              const catalog = await accountDesktops.refresh(true);
-                              const entry = catalog?.instances?.find(item => item.id === result.desktop_instance_id);
-                              if (entry) await accountDesktops.act(entry, "focus");
-                              return;
-                            }
-                            showBrowserResult({
-                              id: result.id, kind: "web", login: true, incognito: result.incognito !== false, title: "账号授权",
-                            });
-                          }}
+                          onLoginTab={showLoginTab}
                           onControls={(control) =>
                             control
                               ? terminalControls.current.set(tab.id, control)

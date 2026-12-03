@@ -1,6 +1,7 @@
 """Temporary fixtures only; never inspect the actual user's home."""
 import importlib.util
 import json
+import runpy
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,8 +23,22 @@ class HostToolsConfigTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
 
+    def test_disable_after_account_settings_relocated(self):
+        former = self.home / ".local/share/cage"
+        relative = Path("claude-accounts", "a" * 24, "config")
+        account = former / relative
+        account.mkdir(parents=True)
+        (account / "settings.json").write_text(json.dumps({"permissions": {"deny": ["WebFetch"]}}))
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        relocate = runpy.run_path(str(Path(__file__).parents[1] / "cage/data-relocate.py"))["relocate"]
+        relocate(str(self.home), "test")
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=False)
+        settings = self.home / ".local/share/workbench" / relative / "settings.json"
+        self.assertEqual(json.loads(settings.read_text()), {"permissions": {"deny": ["WebFetch"]}})
+        self.assertFalse(config.host_mode_state_file(self.home).exists())
+
     def test_every_profile_is_found(self):
-        account = self.home / ".local/share/cage/claude-accounts/work/config"
+        account = self.home / ".local/share/workbench/claude-accounts/work/config"
         account.mkdir(parents=True)
         desktop_code = self.home / ".local/share/desktop-profiles/0123456789abcdef01234567/code"
         desktop_code.mkdir(parents=True)
@@ -163,6 +178,63 @@ class HostToolsConfigTests(unittest.TestCase):
         )
         self.assertFalse((self.home / ".config/Claude").exists())
 
+    def test_confirmed_host_mode_routes_retries_and_preserves_existing_rules(self):
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir()
+        old = {"theme": "dark", "permissions": {"deny": ["Bash"], "ask": ["WebFetch"],
+                                                "allow": ["mcp__computer__read_local_file"]}}
+        settings.write_text(json.dumps(old))
+        config.configure(self.home, "computer", ENTRY, "", True)
+        permissions = json.loads(settings.read_text())["permissions"]
+        self.assertEqual(permissions["allow"], old["permissions"]["allow"])
+        self.assertEqual(permissions["deny"], ["Bash", "mcp__terminal__run_in_terminal"])
+        self.assertEqual(permissions["ask"], ["WebFetch"])
+        before = settings.stat().st_ino
+        config.configure(self.home, "computer", ENTRY, "", True)
+        self.assertEqual(settings.stat().st_ino, before)
+        # Asking again keeps ordinary commands on the same route until host mode is off.
+        config.configure(self.home, "computer", ENTRY, "", True)
+        self.assertEqual(json.loads(settings.read_text())["permissions"]["allow"], old["permissions"]["allow"])
+        self.assertIn("mcp__terminal__run_in_terminal", json.loads(settings.read_text())["permissions"]["deny"])
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), old)
+
+    def test_retry_removal_while_client_is_rewriting(self):
+        config.configure(self.home, "computer", ENTRY, "", True)
+        settings = self.home / ".claude/settings.json"
+        original = settings.read_text()
+        settings.write_text("{")
+        with self.assertRaises(ValueError):
+            config.unconfigure(self.home, "computer", ENTRY)
+        self.assertTrue(config.host_mode_state_file(self.home).exists())
+        settings.write_text(original)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), {})
+
+    def test_upgraded_account_profiles_and_conflicting_desktop_endpoint(self):
+        profile = self.home / ".local/share/desktop-profiles/first"
+        code, data = profile / "code", profile / "data"
+        code.mkdir(parents=True)
+        data.mkdir()
+        settings = code / "settings.json"
+        settings.write_text(json.dumps({"permissions": {"deny": ["Bash"]}}))
+        state = config.host_mode_state_file(self.home)
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"managed": [str(settings)]}))
+        own = {"command": "my-private-server"}
+        desktop = data / "claude_desktop_config.json"
+        desktop.write_text(json.dumps({"mcpServers": {"computer": own}}))
+        config.configure(self.home, "computer", ENTRY, "", True)
+        self.assertNotIn("allow", json.loads(settings.read_text())["permissions"])
+        self.assertEqual(json.loads(desktop.read_text())["mcpServers"]["computer"], own)
+        account = self.home / ".local/share/cage/claude-accounts/new/config"
+        account.mkdir(parents=True)
+        config.configure(self.home, "computer", ENTRY, "", True)
+        self.assertNotIn("allow", json.loads((account / "settings.json").read_text())["permissions"])
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), {})
+        self.assertEqual(json.loads((account / "settings.json").read_text()), {})
+
     def test_host_mode_denies_guest_bash_and_restores_cleanly(self):
         default_settings = self.home / ".claude/settings.json"
         default_settings.parent.mkdir(parents=True)
@@ -180,15 +252,15 @@ class HostToolsConfigTests(unittest.TestCase):
 
         self.assertEqual(
             json.loads(default_settings.read_text()),
-            {"theme": "dark", "permissions": {"deny": ["WebFetch", "Bash"]}},
+            {"theme": "dark", "permissions": {"deny": ["WebFetch", "Bash", "mcp__terminal__run_in_terminal"]}},
         )
         self.assertEqual(
             json.loads((account / "settings.json").read_text()),
-            {"permissions": {"deny": ["Bash"]}},
+            {"permissions": {"deny": ["Bash", "mcp__terminal__run_in_terminal"]}},
         )
         self.assertEqual(
             json.loads((desktop_code / "settings.json").read_text()),
-            {"permissions": {"deny": ["Bash"]}},
+            {"permissions": {"deny": ["Bash", "mcp__terminal__run_in_terminal"]}},
         )
 
         # Turning off commands plugin (host_mode=False) while keeping MCP removes

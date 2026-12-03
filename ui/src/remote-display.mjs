@@ -17,8 +17,11 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   // Only native automatic mode limits allocation to twelve million pixels.
   const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio),
     automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1);
-  const pixelsWide = Math.floor(width * ratio * limit);
-  const pixelsHigh = Math.floor(height * ratio * limit);
+  // A full-density 2× framebuffer fits an integer CSS canvas when its
+  // dimensions are even. Preserve single-pixel steps at other densities and limits.
+  const step = ratio === 2 && limit === 1 ? 2 : 1;
+  const pixelsWide = Math.floor(width * ratio * limit / step) * step;
+  const pixelsHigh = Math.floor(height * ratio * limit / step) * step;
   if (follow) {
     scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
     if (!desktop && hostScale > 1) {
