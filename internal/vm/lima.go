@@ -100,14 +100,25 @@ func UserLimaHome() string {
 	return userLimaHome
 }
 
+// Environ is os.Environ for a program this process starts. WithLimaAt sets
+// LIMA_HOME and CAGE_LOGICAL_LIMA_HOME for a while, under limaHomeMu: the
+// snapshot is taken under it too, so a program started meanwhile never
+// inherits those passing values.
+func Environ() []string {
+	limaHomeMu.Lock()
+	defer limaHomeMu.Unlock()
+	return os.Environ()
+}
+
 // ChildEnv is this process's environment for another agent-vm process. The
 // LIMA_HOME NewLima set is for Lima's packages here only: a child would take
-// it for the user's own and refuse to share it with its VMs.
+// it for the user's own and refuse to share it with its VMs. Like Environ,
+// it never holds the values WithLimaAt sets for a while.
 func ChildEnv() []string {
 	limaHomeMu.Lock()
 	set, user := limaHomeSet, userLimaHome
-	limaHomeMu.Unlock()
 	env := os.Environ()
+	limaHomeMu.Unlock()
 	if set == "" {
 		return env
 	}
