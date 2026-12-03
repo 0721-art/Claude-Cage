@@ -5,7 +5,7 @@ import urllib.request
 from pathlib import Path
 
 
-def wait(config_path='/etc/claude-cage/browser-control.json', browser_url='http://127.0.0.1:18500/health', timeout=60):
+def wait(config_path='/etc/workbench/browser-control.json', browser_url='http://127.0.0.1:18500/health', timeout=60):
     token = json.loads(Path(config_path).read_text())['token']
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(browser_url, headers={'Authorization': 'Bearer ' + token})

@@ -120,6 +120,7 @@ func readDeny(t *testing.T, path string) []string {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		t.Fatalf("%s: %v", data, err)
 	}
+	slices.Sort(settings.Permissions.Deny)
 	return settings.Permissions.Deny
 }
 
@@ -156,14 +157,14 @@ func TestHostToolsConfigScriptKeepsGuestBashInTemporaryHome(t *testing.T) {
 	}
 	for round := range 2 {
 		run(true, false)
-		if got := readDeny(t, defaults); !slices.Equal(got, []string{"WebFetch", "Bash"}) {
+		if got := readDeny(t, defaults); !slices.Equal(got, []string{"Bash", "WebFetch", "mcp__terminal__run_in_terminal"}) {
 			t.Fatalf("round %d host mode: %v", round, got)
 		}
 		run(true, true)
-		if got := readDeny(t, defaults); !slices.Equal(got, []string{"WebFetch"}) {
+		if got := readDeny(t, defaults); !slices.Equal(got, []string{"WebFetch", "mcp__terminal__run_in_terminal"}) {
 			t.Fatalf("round %d keep guest Bash: %v", round, got)
 		}
-		if got := readDeny(t, account); !slices.Equal(got, []string{"Bash"}) {
+		if got := readDeny(t, account); !slices.Equal(got, []string{"Bash", "mcp__terminal__run_in_terminal"}) {
 			t.Fatalf("round %d: the user's own Bash deny was changed: %v", round, got)
 		}
 	}

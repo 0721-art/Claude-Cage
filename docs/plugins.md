@@ -291,12 +291,11 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 
 工具的名称、标题和说明，以及参数和结果的名称与说明，都会发送给模型，所以只描述工具做什么。其中出现本产品的名字，或者「虚拟机」「客机」「VM」「guest」之类描述运行环境的词，插件会被拒绝加载。只给页面的工具也一样检查。工具返回的结果和错误信息同样会交给模型，请遵守同样的要求。
 
-工具名不能与已有工具重复。`run_command`、`command_job`、`read_local_file`、`write_local_file`、`edit_local_file`、`list_local_dir` 和 `search_local_files` 由内置的主机模式插件（`commands`）使用。开启该插件即进入主机模式（支持无挂载访问本机任意目录与文件、调用本机软件与其他 Agent，默认通过 Claude Code 标准配置隐藏环境内 `Bash`，将命令路由到本机；默认保护 Cage 自身配置目录）；停用该插件即恢复纯环境隔离模式。两个外部插件的工具重名时，按插件目录名排序在前的那个正常加载，另一个加载失败。
+工具名不能与已有工具重复。`run_command`、`command_job`、`read_local_file`、`write_local_file`、`edit_local_file`、`list_local_dir` 和 `search_local_files` 由内置的主机模式插件（`commands`）使用。用户在插件页启用主机模式并确认后，Cage 会记住对这七个内置工具的授权。Claude Code 仍按自己的权限设置确认调用。主机模式使用 `run_command` 执行普通命令和重试，保留用户手动打开 Desktop 终端面板的入口。关闭时撤回主机模式的授权，并移除为该模式添加的客户端规则。两个外部插件的工具重名时，按插件目录名排序在前的那个正常加载，另一个加载失败。
 
-在 Windows 上同时使用客机 Bash 和主机 PowerShell 时，打开“插件 → 主机模式 → 设置”，勾选“同时保留客机 Bash”并保存。此时可以让 Claude 在 Debian 客机运行测试，再明确让它通过主机工具运行 Windows 脚本。主机工具仍按原有授权工作；如果你自己禁用了 Bash，该禁令仍然有效。
+在 Windows 上同时使用客机 Bash 和主机 PowerShell 时，打开“插件 → 主机模式 → 设置”，勾选“同时保留客机 Bash”并保存。Claude 可以在 Debian 客机中运行测试，需要执行 Windows 命令时再调用主机工具。该选项默认关闭，保留你自己设置的 Bash 禁用规则。
 
 ![主机模式的客机 Bash 选项](../www/public/docs/screenshots/keep-guest-bash.png)
-
 
 ### 提示词与斜杠指令（MCP Prompts）
 

@@ -31,7 +31,7 @@ type hostPluginView struct {
 	// Categories are the plugin's market sections this application knows.
 	Categories []string `json:"categories,omitempty"`
 	// Kind is host or guest: where the plugin's programs run.
-	Kind        string               `json:"kind,omitempty"`
+	Kind          string               `json:"kind,omitempty"`
 	Contributes   *hostContributesView `json:"contributes,omitempty"`
 	BuiltIn       bool                 `json:"built_in,omitempty"`
 	Default       bool                 `json:"default,omitempty"`
@@ -150,10 +150,10 @@ func hostPluginUnavailable(reason string) string {
 
 type hostToolsView struct {
 	// Available is false where the tools cannot run at all.
-	Available bool `json:"available"`
-	Enabled   bool `json:"enabled"`
-	Running   bool `json:"running"`
-	Headless  bool `json:"headless,omitempty"`
+	Available bool   `json:"available"`
+	Enabled   bool   `json:"enabled"`
+	Running   bool   `json:"running"`
+	Headless  bool   `json:"headless,omitempty"`
 	Platform  string `json:"platform,omitempty"`
 	// Directory is where the user puts plugin folders.
 	Directory    string                 `json:"directory"`
@@ -363,6 +363,7 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 			}
 			return grants.grant(hostGrantProject+real, []string{"commands"})
 		}
+		s.closeHostTools()
 		var err error
 		if project == "" {
 			err = errors.Join(grants.revokePlugin(hostCommandsPlugin), grants.revokeProjects())
@@ -372,7 +373,6 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 		if err != nil {
 			return err
 		}
-		s.closeHostTools()
 		return nil
 	}
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
@@ -396,16 +396,11 @@ func (s *Server) recordHostPluginOn(name string, on bool) error {
 	s.mu.Lock()
 	next := s.preferences
 	s.mu.Unlock()
-	off := hostPluginsOff(next)
-	if on && !slices.Contains(off, name) {
+	updated := pluginOffList(next, name, on)
+	if next.HostPluginsOff == updated {
 		return nil
 	}
-	off = slices.DeleteFunc(off, func(other string) bool { return other == name })
-	if !on {
-		off = append(off, name)
-		sort.Strings(off)
-	}
-	next.HostPluginsOff = strings.Join(off, ",")
+	next.HostPluginsOff = updated
 	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
 		return err
 	}
@@ -413,6 +408,15 @@ func (s *Server) recordHostPluginOn(name string, on bool) error {
 	s.preferences.HostPluginsOff = next.HostPluginsOff
 	s.mu.Unlock()
 	return nil
+}
+
+func pluginOffList(p Preferences, name string, on bool) string {
+	off := slices.DeleteFunc(hostPluginsOff(p), func(other string) bool { return other == name })
+	if !on {
+		off = append(off, name)
+		sort.Strings(off)
+	}
+	return strings.Join(off, ",")
 }
 
 func (s *Server) getHostTools(w http.ResponseWriter, r *http.Request) {
@@ -424,8 +428,8 @@ func (s *Server) getHostTools(w http.ResponseWriter, r *http.Request) {
 // Only this computer's own window may: the tools act on this computer.
 func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled *bool  `json:"enabled"`
-		Reload  bool   `json:"reload"`
+		Enabled        *bool  `json:"enabled"`
+		Reload         bool   `json:"reload"`
 		Install        string `json:"install"`
 		RestoreDefault string `json:"restore_default"`
 		Remove         string `json:"remove"`
@@ -438,8 +442,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		Plugin string `json:"plugin"`
 		On     *bool  `json:"on"`
 		// Always, with Plugin, allows that plugin's tools without asking, or
-		// takes that back. For "commands" it can only be taken back: for
-		// every project, or for the one in Project.
+		// takes that back. Project selects a legacy per-project command grant.
 		Always  *bool  `json:"always"`
 		Project string `json:"project"`
 		// Settings, with Plugin, are values to keep for the plugin, by
@@ -471,25 +474,46 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
 		return
 	}
-	if body.Enabled != nil && *body.Enabled != previous.HostTools {
-		next := previous
+	commandsSwitch := body.Plugin == hostCommandsPlugin && body.On != nil
+	if body.Plugin == hostCommandsPlugin && body.Always != nil && *body.Always &&
+		(commandsSwitch && !*body.On || body.Enabled != nil && !*body.Enabled) {
+		http.Error(w, "无法在停用主机模式的同时授予权限", http.StatusBadRequest)
+		return
+	}
+	next := previous
+	if body.Enabled != nil {
 		next.HostTools = *body.Enabled
+		if !next.HostTools {
+			next.HostPluginsOff = pluginOffList(next, hostCommandsPlugin, false)
+		}
+	}
+	if commandsSwitch {
+		next.HostPluginsOff = pluginOffList(next, hostCommandsPlugin, *body.On)
+	}
+	if commandsSwitch && !*body.On || body.Enabled != nil && !*body.Enabled {
+		if err := s.setHostPluginAlways(hostCommandsPlugin, "", false); err != nil {
+			requestError(w, err)
+			return
+		}
+	}
+	if next != previous {
 		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
 			requestError(w, err)
 			return
 		}
 		s.mu.Lock()
-		s.preferences.HostTools = next.HostTools
+		s.preferences.HostTools, s.preferences.HostPluginsOff = next.HostTools, next.HostPluginsOff
 		s.mu.Unlock()
 	}
-	if body.Plugin != "" && body.Always != nil {
-		if err := s.setHostPluginAlways(body.Plugin, body.Project, *body.Always); err != nil {
+	if body.Plugin != "" && body.On != nil && !commandsSwitch {
+		if err := s.setHostPluginOn(body.Plugin, *body.On); err != nil {
 			requestError(w, err)
 			return
 		}
 	}
-	if body.Plugin != "" && body.On != nil {
-		if err := s.setHostPluginOn(body.Plugin, *body.On); err != nil {
+	grantAfterStart := body.Plugin == hostCommandsPlugin && body.Always != nil && *body.Always
+	if body.Plugin != "" && body.Always != nil && !grantAfterStart {
+		if err := s.setHostPluginAlways(body.Plugin, body.Project, *body.Always); err != nil {
 			requestError(w, err)
 			return
 		}
@@ -538,8 +562,26 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 	if body.Reload || body.Install != "" || body.RestoreDefault != "" || body.Plugin != "" && (body.On != nil || body.Settings != nil) {
 		s.closeHostTools()
 	}
+	var applyErr error
 	if ready || !s.hostToolsView().Enabled {
-		s.ensureHostTools()
+		applyErr = s.ensureHostTools()
+	}
+	if grantAfterStart {
+		if applyErr == nil {
+			applyErr = s.setHostPluginAlways(body.Plugin, body.Project, true)
+		}
+		if applyErr != nil && next != previous {
+			s.closeHostTools()
+			rollbackErr := writePrivate(filepath.Join(s.profile, "workbench.json"), previous)
+			s.mu.Lock()
+			s.preferences.HostTools, s.preferences.HostPluginsOff = previous.HostTools, previous.HostPluginsOff
+			s.mu.Unlock()
+			applyErr = errors.Join(applyErr, rollbackErr)
+		}
+	}
+	if applyErr != nil {
+		requestError(w, applyErr)
+		return
 	}
 	jsonReply(w, s.hostToolsView())
 }
@@ -589,9 +631,9 @@ type hostMarketEntryView struct {
 	Author      *hostbridge.MarketAuthor            `json:"author,omitempty"`
 	I18n        map[string]hostbridge.LocalizedText `json:"i18n,omitempty"`
 	Permissions []string                            `json:"permissions"`
-	Categories  []string                 `json:"categories,omitempty"`
-	Kind        string                   `json:"kind,omitempty"`
-	Contributes *hostContributesView     `json:"contributes,omitempty"`
+	Categories  []string                            `json:"categories,omitempty"`
+	Kind        string                              `json:"kind,omitempty"`
+	Contributes *hostContributesView                `json:"contributes,omitempty"`
 	// Problem is why the plugin cannot be used with this application.
 	Problem   string `json:"problem,omitempty"`
 	Supported bool   `json:"supported"`
