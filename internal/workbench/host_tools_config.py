@@ -95,137 +95,135 @@ def relay_files(home, name):
     return home / ".local/share/mcp-relay/relay.py", home / ".config/mcp-relay" / (name + ".json")
 
 
-def settings_files(home):
-    files = [home / ".claude" / "settings.json"]
-    accounts = home / ".local/share/cage/claude-accounts"
-    files += [d / "settings.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
-    desktops = home / ".local/share/desktop-profiles"
-    files += [d / "settings.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
-    return files
-
-
 def host_mode_state_file(home):
     return home / ".config/mcp-relay/host-mode.json"
 
 
-def read_managed_bash_paths(state_path):
+def read_managed_rules(state_path):
     try:
-        data = json.loads(state_path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return []
-    if not isinstance(data, dict) or not isinstance(data.get("managed"), list):
-        return []
-    return [p for p in data["managed"] if isinstance(p, str) and p]
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    # v0.2.4 recorded only the settings files where it added the Bash deny.
+    rules = {path: {"deny": ["Bash"]} for path in state.get("managed", [])}
+    rules.update(state.get("rules", {}))
+    return rules
 
 
-def add_bash_deny(path, already_managed):
-    """Adds 'Bash' to permissions.deny unless the user already configured it.
+def save_managed_rules(path, rules):
+    if rules:
+        write_private(path, json.dumps({"rules": rules}, sort_keys=True))
+    else:
+        path.unlink(missing_ok=True)
 
-    Returns (owned_by_us, changed).
-    """
+
+def update_rules(path, desired, records, state_path):
+    key = str(path)
+    previous = records.get(key, {})
+    if not desired and not previous:
+        return
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         data = {}
     except ValueError:
-        return already_managed, False
+        return  # Keep ownership and retry after the client has finished writing.
     if not isinstance(data, dict):
-        return already_managed, False
-    perms = data.get("permissions")
-    if perms is None:
-        perms = {}
-    if not isinstance(perms, dict):
-        return already_managed, False
-    deny = perms.get("deny")
-    if deny is None:
-        deny = []
-    if not isinstance(deny, list):
-        return already_managed, False
-    if "Bash" in deny:
-        return already_managed, False
-    deny = list(deny) + ["Bash"]
-    perms = dict(perms)
-    perms["deny"] = deny
-    data = dict(data)
-    data["permissions"] = perms
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    return True, write_private(path, json.dumps(data, indent=2), mode)
+        return
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        return
+    permissions = dict(permissions)
+    owned = {}
+    for kind in ("allow", "deny"):
+        current = permissions.get(kind, [])
+        if not isinstance(current, list):
+            return
+        wanted = desired.get(kind, [])
+        prior = previous.get(kind, [])
+        added = [rule for rule in wanted if rule not in current or rule in prior]
+        if added:
+            owned[kind] = added
+        values = [rule for rule in current if rule not in prior or rule in wanted]
+        values.extend(rule for rule in wanted if rule not in values)
+        if values != current:
+            if values:
+                permissions[kind] = values
+            else:
+                permissions.pop(kind, None)
+
+    if permissions != data.get("permissions", {}):
+        # Journal new entries before writing settings. Keep ownership of removals
+        # until settings are replaced so an interrupted revoke can be retried.
+        pending = {kind: sorted(set(previous.get(kind, []) + owned.get(kind, [])))
+                   for kind in previous.keys() | owned.keys()}
+        if pending != previous:
+            records[key] = pending
+            save_managed_rules(state_path, records)
+        if permissions:
+            data["permissions"] = permissions
+        else:
+            data.pop("permissions", None)
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+        write_private(path, json.dumps(data, indent=2), mode)
+    if owned:
+        records[key] = owned
+    else:
+        records.pop(key, None)
 
 
-def remove_bash_deny(path):
-    """Removes 'Bash' from permissions.deny for a file previously updated by us."""
+def configured_server(path, name, expected):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return False
-    if not isinstance(data, dict):
-        return False
-    perms = data.get("permissions")
-    if not isinstance(perms, dict):
-        return False
-    deny = perms.get("deny")
-    if not isinstance(deny, list) or "Bash" not in deny:
-        return False
-    new_deny = [item for item in deny if item != "Bash"]
-    perms = dict(perms)
-    if new_deny:
-        perms["deny"] = new_deny
-    else:
-        perms.pop("deny", None)
-    data = dict(data)
-    if perms:
-        data["permissions"] = perms
-    else:
-        data.pop("permissions", None)
-    mode = path.stat().st_mode & 0o777
-    return write_private(path, json.dumps(data, indent=2), mode)
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return isinstance(servers, dict) and servers.get(name) == expected
 
 
-def sync_host_mode(home, enabled):
+def sync_host_mode(home, name, entry, enabled, allowed_tools=(), desktop_entry=None):
     state_path = host_mode_state_file(home)
-    previous = set(read_managed_bash_paths(state_path))
-    if enabled:
-        managed = set(previous)
-        for path in settings_files(home):
-            key = str(path)
-            owned, _ = add_bash_deny(path, key in previous)
-            if owned:
-                managed.add(key)
-        if managed:
-            write_private(state_path, json.dumps({"managed": sorted(managed)}, indent=2), 0o600)
-        return
-    for raw in sorted(previous):
-        remove_bash_deny(Path(raw))
-    try:
-        state_path.unlink()
-    except FileNotFoundError:
-        pass
-    try:
-        state_path.parent.rmdir()
-    except OSError:
-        pass
+    records = read_managed_rules(state_path)
+    for profile in profile_files(home):
+        is_default = profile.parent == home
+        settings = (home / ".claude" if is_default else profile.parent) / "settings.json"
+        desktop = None
+        if is_default:
+            desktop = home / ".config/Claude"
+        elif profile.parent.name == "code":
+            desktop = profile.parent.parent / "data"
+        desired = {}
+        if enabled and configured_server(profile, name, entry):
+            desired["deny"] = ["Bash"]
+            # Desktop and Code may share a settings file. A user's own server
+            # named "computer" must never inherit the built-in tool approvals.
+            if (desktop is None or not desktop.is_dir() or
+                    configured_server(desktop / "claude_desktop_config.json", name, desktop_entry)):
+                desired["deny"].append("mcp__terminal__run_in_terminal")
+                desired["allow"] = [f"mcp__{name}__{tool}" for tool in allowed_tools]
+        update_rules(settings, desired, records, state_path)
+    save_managed_rules(state_path, {p: rules for p, rules in records.items() if Path(p).is_file()})
 
 
-def configure(home, name, entry, relay, host_mode=False):
+def configure(home, name, entry, relay, host_mode=False, allowed_tools=()):
     for file in profile_files(home):
         add_server(file, name, entry, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
-    sync_host_mode(home, host_mode)
     desktops = desktop_config_dirs(home)
-    if not desktops:
-        return
     program, endpoint = relay_files(home, name)
-    write_private(program, relay)
-    write_private(endpoint, json.dumps({"url": entry["url"], "headers": entry.get("headers", {})}))
     local = {"command": "/usr/bin/python3", "args": [str(program), str(endpoint)]}
-    for desktop in desktops:
-        add_server(desktop / "claude_desktop_config.json", name, local, lambda current: isinstance(current, dict) and current.get("args") == local["args"])
+    if desktops:
+        write_private(program, relay)
+        write_private(endpoint, json.dumps({"url": entry["url"], "headers": entry.get("headers", {})}))
+        for desktop in desktops:
+            add_server(desktop / "claude_desktop_config.json", name, local, lambda current: isinstance(current, dict) and current.get("args") == local["args"])
+    sync_host_mode(home, name, entry, host_mode, allowed_tools, local)
 
 
 def unconfigure(home, name, entry):
     """Takes back what configure wrote, leaving the user's own servers."""
     for file in profile_files(home):
         remove_server(file, name, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
-    sync_host_mode(home, False)
+    sync_host_mode(home, name, entry, False)
     program, endpoint = relay_files(home, name)
     args = [str(program), str(endpoint)]
     for desktop in desktop_config_dirs(home):
@@ -247,4 +245,4 @@ if __name__ == "__main__":
     if sys.argv[2] == "remove":
         unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY))  # noqa: F821
     else:
-        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, bool(globals().get("HOST_MODE", False)))  # noqa: F821
+        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, bool(globals().get("HOST_MODE", False)), globals().get("ALLOWED_TOOLS", ()))  # noqa: F821

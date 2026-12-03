@@ -34,7 +34,8 @@ type hostApprovals struct {
 	// plugin:commands instead of scoping grants per project.
 	allowAnyDir bool
 	// grants is nil where nothing is remembered beyond this start.
-	grants *hostGrants
+	grants            *hostGrants
+	onCommandsGranted func(context.Context)
 	// permissions are those each loaded plugin declares.
 	permissions map[string][]string
 	// unasked are the plugins whose tools need no approval.
@@ -256,7 +257,9 @@ func (a *hostApprovals) decideWithRequest(ctx context.Context, key string, permi
 			a.allowed[key] = true
 			a.mu.Unlock()
 			if a.grants != nil {
-				_ = a.grants.grant(key, permissions)
+				if err := a.grants.grant(key, permissions); err == nil && key == hostGrantPlugin+hostCommandsPlugin && a.onCommandsGranted != nil {
+					a.onCommandsGranted(ctx)
+				}
 			}
 		}
 	case scope != desktop.Once:

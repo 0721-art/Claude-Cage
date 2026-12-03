@@ -127,6 +127,7 @@ type Server struct {
 	hostToolsRemoved                                 bool
 	hostMarket                                       hostMarketCache
 	hostGrants                                       *hostGrants
+	hostToolsConfigMu                                sync.Mutex
 	hostGrantsOnce                                   sync.Once
 	uiApprovals                                      uiApprovalBroker
 	remoteApprovals                                  remoteApprovalHub
@@ -284,6 +285,8 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			// Existing profiles without this field used manual language settings.
 			s.preferences.AutoLanguage = false
 			_ = json.Unmarshal(b, &s.preferences)
+		} else if os.IsNotExist(e) {
+			s.preferences.HostPluginsOff = hostCommandsPlugin
 		}
 		if !s.storageRecoveryStatus().Required {
 			if err = s.prepareEnvironment(); err != nil {

@@ -62,10 +62,6 @@ type hostTools struct {
 	// inside the environment still run, for their own pages, but there is
 	// no server, no forward and nothing on this computer is started.
 	serving bool
-	// hostMode is true when the built-in commands plugin is active, exposing
-	// computer-wide commands and local file tools and routing Claude Code's
-	// shell execution to this computer.
-	hostMode bool
 	// awaitingUnlock says a plugin was stopped, or not started, because Cage
 	// is locked and the plugin receives secrets; unlocking starts them again.
 	awaitingUnlock bool
@@ -107,19 +103,20 @@ func (h *hostTools) close() {
 // environment run, for their own pages. Called under the lifecycle lock
 // whenever the environment is known to be reachable, so a forward that
 // dropped is replaced on the next check.
-func (s *Server) ensureHostTools() {
+func (s *Server) ensureHostTools() error {
 	if s.clientOnly {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	enabled, closing, ready, current := s.preferences.HostTools, s.closing, s.ready, s.hostTools
 	s.mu.Unlock()
 	if closing {
 		s.closeHostTools()
-		return
+		return nil
 	}
+	var cleanupErr error
 	if !enabled {
-		s.removeHostToolsConfig()
+		cleanupErr = s.removeHostToolsConfig()
 	}
 	if current != nil {
 		dropped := false
@@ -130,20 +127,22 @@ func (s *Server) ensureHostTools() {
 		}
 		if current.serving == enabled && !dropped {
 			if enabled {
-				s.refreshHostToolsConfig(current)
+				return s.refreshHostToolsConfig(current)
 			}
-			return
+			return cleanupErr
 		}
 		s.closeHostTools()
 	}
 	// Plugins inside the environment need it reachable; with the tools for
 	// Claude on, starting has always been attempted regardless.
 	if !enabled && !ready {
-		return
+		return cleanupErr
 	}
 	if err := s.startHostTools(enabled); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("start error=%v", err))
+		return errors.Join(cleanupErr, err)
 	}
+	return cleanupErr
 }
 
 func (s *Server) startHostTools(serving bool) error {
@@ -156,6 +155,7 @@ func (s *Server) startHostTools(serving bool) error {
 	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask
 	approvals.uiAsk = s.uiApprovals.ask
+	approvals.onCommandsGranted = s.syncHostToolsConfigNow
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
 	// Preferences include the command every new terminal runs.
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true
@@ -214,7 +214,6 @@ func (s *Server) startHostTools(serving bool) error {
 			}
 		}
 	}
-	hostMode := serving && !slices.Contains(off, hostCommandsPlugin)
 	var plugins []hostbridge.Plugin
 	if !slices.Contains(off, hostCommandsPlugin) {
 		plugins = append(plugins, hostbridge.Command{
@@ -241,7 +240,7 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
-		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, hostMode: hostMode, awaitingUnlock: awaitingUnlock}
+		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
 		// Nothing is served and nothing forwarded; done only marks the end.
@@ -294,7 +293,7 @@ func (s *Server) startHostTools(serving bool) error {
 	}()
 	configure, finish := context.WithTimeout(ctx, 15*time.Second)
 	defer finish()
-	if err = writeHostToolsConfigMode(configure, s.link(), token, "add", hostMode); err != nil {
+	if err = s.applyHostToolsConfig(configure, s.link(), token); err != nil {
 		tools.close()
 		return err
 	}
@@ -400,7 +399,6 @@ func (s *Server) syncHostToolsConfigNow(parent context.Context) {
 	s.mu.Lock()
 	tools := s.hostTools
 	serving := tools != nil && tools.serving
-	hostMode := serving && tools.hostMode
 	s.mu.Unlock()
 	if !serving {
 		return
@@ -411,48 +409,50 @@ func (s *Server) syncHostToolsConfigNow(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	if err = writeHostToolsConfigMode(ctx, s.link(), token, "add", hostMode); err != nil {
+	if err = s.applyHostToolsConfig(ctx, s.link(), token); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("sync error=%v", err))
 	}
 }
 
 // refreshHostToolsConfig gives the entry to profiles created while the
 // environment runs. Unchanged files are not rewritten.
-func (s *Server) refreshHostToolsConfig(tools *hostTools) {
+func (s *Server) refreshHostToolsConfig(tools *hostTools) error {
 	if time.Since(tools.configured) < hostToolsConfigInterval {
-		return
+		return nil
 	}
 	tools.configured = time.Now()
 	token, err := s.hostToolsToken()
 	if err != nil {
-		return
+		return err
 	}
 	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 15*time.Second)
 	defer cancel()
-	if err = writeHostToolsConfigMode(ctx, s.link(), token, "add", tools.hostMode); err != nil {
+	if err = s.applyHostToolsConfig(ctx, s.link(), token); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("refresh error=%v", err))
 	}
+	return err
 }
 
 // removeHostToolsConfig takes the entry back out of the environment once
 // after the preference is turned off, so clients do not keep a server that
 // no longer answers.
-func (s *Server) removeHostToolsConfig() {
+func (s *Server) removeHostToolsConfig() error {
 	s.mu.Lock()
 	removed, ready := s.hostToolsRemoved, s.ready
 	s.mu.Unlock()
 	if removed || !ready {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 15*time.Second)
 	defer cancel()
-	if err := writeHostToolsConfig(ctx, s.link(), "", "remove"); err != nil {
+	if err := s.applyHostToolsConfig(ctx, s.link(), ""); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("remove error=%v", err))
-		return
+		return err
 	}
 	s.mu.Lock()
 	s.hostToolsRemoved = true
 	s.mu.Unlock()
+	return nil
 }
 
 func (s *Server) closeHostTools() {
@@ -685,19 +685,38 @@ func hostToolsEntry(token string) map[string]any {
 	}
 }
 
+// Serialize account launches with toggles and read the current policy inside the
+// lock. A delayed launch must not reinstall an allowance after revocation.
+func (s *Server) applyHostToolsConfig(ctx context.Context, guest Guest, token string) error {
+	s.hostToolsConfigMu.Lock()
+	defer s.hostToolsConfigMu.Unlock()
+	s.mu.Lock()
+	prefs := s.preferences
+	s.mu.Unlock()
+	if !prefs.HostTools {
+		return writeHostToolsConfig(ctx, guest, "", "remove")
+	}
+	hostMode := !slices.Contains(hostPluginsOff(prefs), hostCommandsPlugin)
+	var allowed []string
+	if hostMode && s.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		allowed = hostbridge.CommandTools(true, true)
+	}
+	return writeHostToolsConfigMode(ctx, guest, token, "add", hostMode, allowed)
+}
+
 // writeHostToolsConfig adds the entry to, or removes it from, each Claude
 // Code profile and the desktop app in the environment. The token travels on SSH stdin, never argv.
 func writeHostToolsConfig(ctx context.Context, guest Guest, token, action string) error {
-	return writeHostToolsConfigMode(ctx, guest, token, action, false)
+	return writeHostToolsConfigMode(ctx, guest, token, action, false, nil)
 }
 
-func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action string, hostMode bool) error {
+func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action string, hostMode bool, allowed []string) error {
 	entry, err := json.Marshal(hostToolsEntry(token))
 	if err != nil {
 		return err
 	}
 	// Repeated every minute for profiles created meanwhile.
-	_, stderr, err := guest.QuickInput(ctx, "exec python3 - computer "+action, []byte(hostToolsConfigInputMode(entry, hostMode)), 64<<10)
+	_, stderr, err := guest.QuickInput(ctx, "exec python3 - computer "+action, []byte(hostToolsConfigInputMode(entry, hostMode, allowed)), 64<<10)
 	if err != nil && strings.TrimSpace(stderr) != "" {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
 	}
@@ -707,10 +726,10 @@ func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action st
 // hostToolsConfigInput is the script preceded by the values it reads back
 // from its own source, so the entry is never part of a command line.
 func hostToolsConfigInput(entry []byte) string {
-	return hostToolsConfigInputMode(entry, false)
+	return hostToolsConfigInputMode(entry, false, nil)
 }
 
-func hostToolsConfigInputMode(entry []byte, hostMode bool) string {
+func hostToolsConfigInputMode(entry []byte, hostMode bool, allowed []string) string {
 	// A JSON string of ASCII is also a Python string literal.
 	literal, _ := json.Marshal(string(entry))
 	relay, _ := json.Marshal(hostToolsRelayScript)
@@ -718,5 +737,6 @@ func hostToolsConfigInputMode(entry []byte, hostMode bool) string {
 	if hostMode {
 		mode = "True"
 	}
-	return "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nHOST_MODE = " + mode + "\n" + hostToolsConfigScript
+	tools, _ := json.Marshal(append([]string{}, allowed...))
+	return "ALLOWED_TOOLS = " + string(tools) + "\nENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nHOST_MODE = " + mode + "\n" + hostToolsConfigScript
 }

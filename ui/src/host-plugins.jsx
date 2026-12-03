@@ -723,6 +723,15 @@ function CopyField({ value, label }) {
   );
 }
 
+function confirmHostMode(onConfirm) {
+  const host = isRemoteClient() ? getClientContext().name || translate("远程主机") : "";
+  return onConfirm({
+    title: host ? translate("允许远程主机「{0}」使用主机模式？", host) : "在本机始终允许主机模式？",
+    confirm: "始终允许",
+    body: translate("Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。确认一次即可，关闭主机模式可撤回授权。", host || translate("这台电脑")),
+  });
+}
+
 // Grants shows whether the plugin's tools are asked about on each call or
 // allowed for good. The same grant covers calls from Claude and from the
 // plugin's own pages. The built-in commands plugin (Host Mode) grants
@@ -736,11 +745,7 @@ function Grants({ model, plugin, onConfirm }) {
     const always = Boolean(plugin.always);
     const projects = plugin.always_projects || [];
     const setComputerAlways = async next => {
-      if (next && !await onConfirm({
-        title: "在本机始终允许主机模式？",
-        confirm: "始终允许",
-        body: "之后 Claude 在这台电脑上运行命令、启动软件或读写文件时不再逐次弹窗询问。操作以你的系统账户权限运行（默认保护 Cage 自身配置目录），可以随时在这里撤销。",
-      })) return;
+      if (next && !await confirmHostMode(onConfirm)) return;
       await change({ plugin: plugin.name, always: next }, key);
     };
     const revokeProject = async project => {
@@ -751,11 +756,11 @@ function Grants({ model, plugin, onConfirm }) {
         <div className="plugin-grants-head">
           <div>
             <strong>{tr("授权")}</strong>
-            <p>{always ? tr("Claude 在本机运行命令、调用软件和读写文件时不再询问，可随时切回每次询问。") : tr("每次在本机运行命令或读写文件前弹窗确认；开启「始终允许」后与本机原生使用体验一致。")}</p>
+            <p>{always ? tr("主机模式的命令和文件工具已获授权，可随时切回每次询问。") : tr("使用主机模式的命令和文件工具前会先询问。")}</p>
           </div>
           <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
             <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && setComputerAlways(false)}>{tr("每次询问")}</button>
-            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
+            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy) || !plugin.enabled || !model.view.enabled} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
           </div>
         </div>
         {!always && projects.length > 0 && <ul className="plugin-grant-projects">
@@ -911,7 +916,16 @@ function Detail({ model, name, onConfirm, onPage }) {
   const platformList = listing?.platforms?.length ? listing.platforms.map(p => platformNames[p] || p).join(tr("、")) : "";
   const separator = view.directory.includes("\\") ? "\\" : "/";
   const installing = busy === `install:${name}`, removing = busy === `remove:${name}`, switching = busy === `switch:${name}`;
-  const on = plugin?.enabled !== false;
+  const hostMode = plugin?.built_in && name === "commands";
+  const on = plugin?.enabled !== false && (!hostMode || view.enabled);
+  const togglePlugin = async () => {
+    if (hostMode && !on) {
+      if (!await confirmHostMode(onConfirm)) return;
+      await change({ enabled: true, plugin: name, on: true, always: true }, `switch:${name}`);
+    } else {
+      await change({ plugin: name, on: !on }, `switch:${name}`);
+    }
+  };
   const remove = async () => {
     const bodyText = plugin?.default
       ? "插件会停止运行并移到 plugins-removed 中保留。后续更新 Cage 不会强制重新安装它；如需恢复，可随时在插件设置中一键装回。"
@@ -949,7 +963,7 @@ function Detail({ model, name, onConfirm, onPage }) {
             {plugin && <label className={`plugin-enable ${on ? "on" : ""}`}>
               <span className="plugin-switch small">
                 <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy)} aria-label={tr("启用 {0}", (info.title))}
-                  onChange={() => change({ plugin: name, on: !on }, `switch:${name}`)} />
+                  onChange={togglePlugin} />
                 <span aria-hidden="true" />
               </span>
               {switching ? on ? tr("正在停用…") : tr("正在启用…") : on ? tr("已启用") : tr("已停用")}
@@ -1063,7 +1077,7 @@ function SettingsPage({ model, status, onConfirm }) {
       title: remote ? translate("允许远程主机「{0}」上的 Claude 使用插件？", hostName) : "允许 Claude 使用这台电脑？",
       body: remote
         ? translate("开启后，远程环境内的 Claude 可以通过插件在远程主机「{0}」上执行命令或调用工具。每次需要审批时，确认窗口会弹在你面前的这台电脑上，并明确标出远程主机名称。", hostName)
-        : "开启后，环境内的 Claude 可以通过插件在这台电脑上操作，例如在已打开的项目文件夹中运行命令。命令以你的系统账户权限运行，不受环境的隔离保护。每次操作前，系统会弹出确认窗口，由你决定是否允许。",
+        : tr("可在插件详情中查看和撤回授权。"),
       confirm: "开启",
     })) return;
     await change({ enabled: !view.enabled }, "toggle");
@@ -1107,7 +1121,7 @@ function SettingsPage({ model, status, onConfirm }) {
         </div>
       </section>
       <ul className="plugin-facts">
-        <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong><p>{remote ? tr("需要确认时会在你本机弹出原生确认框并标明远程主机名称，可选择允许一次或始终允许。") : tr("系统会弹窗显示插件、工具和参数，你可以只允许一次，或在本次运行期间都允许。")}</p></div></li>
+        <li><ShieldCheck size={18} /><div><strong>{tr("授权与权限")}</strong><p>{remote ? tr("需要确认时会在你本机弹出原生确认框并标明远程主机名称，可选择允许一次或始终允许。") : tr("可在插件详情中查看和撤回授权。")}</p></div></li>
         <li><TriangleAlert size={18} /><div><strong>{tr("不受环境隔离保护")}</strong><p>{tr("插件以你的系统账户权限运行。只安装你信任的插件。")}</p></div></li>
         <li><CircleAlert size={18} /><div><strong>{tr("试验功能")}</strong><p>{tr("此功能仍在试验阶段，默认关闭。")}</p></div></li>
       </ul>
