@@ -195,7 +195,7 @@ class Relocation(unittest.TestCase):
         self.assertEqual(Path(recovery, "cage", metadata).read_bytes(), b"new metadata")
         self.assertEqual(self.module["relocate"](self.home, "s"), "linked")
 
-    def test_cross_device_recovery_retries_and_preserves_both_histories(self):
+    def test_cross_device_recovery_preserves_live_and_static_data(self):
         volume = None
         try:
             if os.stat("/dev/shm").st_dev != os.stat(self.home).st_dev:
@@ -208,7 +208,7 @@ class Relocation(unittest.TestCase):
         external.mkdir()
         Path(self.share).mkdir(parents=True)
         Path(self.former).symlink_to(external)
-        (external / "original.jsonl").write_bytes(b"original history")
+        (external / "original.txt").write_bytes(b"original data")
 
         program = textwrap.dedent("""\
             import errno, os, runpy, signal, sys
@@ -231,9 +231,9 @@ class Relocation(unittest.TestCase):
                     first = source_path.relative_to(share).parts[0]
                     if first.startswith("workbench.recovered-"):
                         raise OSError(errno.EXDEV, "test: source on another device")
-                if source_path.parent.name.startswith(".recover-copy-") and Path(target).name == "race.jsonl":
+                if source_path.parent.name.startswith(".recover-copy-") and Path(target).name == "race.txt":
                     with Path(target).open("xb") as concurrent:
-                        concurrent.write(b"concurrent history")
+                        concurrent.write(b"concurrent data")
                 return link(source, target, **kwargs)
 
             os.link = link_entry
@@ -260,38 +260,55 @@ class Relocation(unittest.TestCase):
         self.assertEqual(run("rename").returncode, -signal.SIGKILL)
         self.assertFalse(os.path.lexists(self.former))
         Path(self.former).mkdir()
-        Path(self.former, "original.jsonl").write_bytes(b"conflicting history")
-        recovered = Path(self.former, "later.jsonl")
-        recovered.write_bytes(b"history written after the rename")
+        Path(self.former, "original.txt").write_bytes(b"conflicting data")
+        recovered = Path(self.former, "later.txt")
+        recovered.write_bytes(b"data written after the rename")
         recovered.chmod(0o640)
         os.utime(recovered, ns=(1_700_000_000_123_456_789,) * 2)
         expected = recovered.stat()
-        Path(self.former, "latest").symlink_to("later.jsonl")
+        Path(self.former, "latest").symlink_to("later.txt")
+        history = Path("claude-accounts", ACCOUNT, "config/projects/project/session.jsonl")
+        Path(self.former, history).parent.mkdir(parents=True)
+        writer = Path(self.former, history).open("ab")
+        self.addCleanup(writer.close)
+        first = b'{"type":"user","message":"first"}\n'
+        second = b'{"type":"assistant","message":"second"}\n'
+        writer.write(first)
+        writer.flush()
 
         self.assertEqual(run("partial").returncode, -signal.SIGKILL)
-        self.assertFalse(Path(self.current, "later.jsonl").exists())
+        self.assertFalse(Path(self.current, "later.txt").exists())
         bad = run("corrupt")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("copy did not verify", bad.stderr)
-        self.assertFalse(Path(self.current, "later.jsonl").exists())
+        self.assertFalse(Path(self.current, "later.txt").exists())
 
         recovery, = Path(self.share).glob("workbench.recovered-*")
         parked = recovery / "cage"
-        (parked / "race.jsonl").write_bytes(b"parked history")
+        (parked / "race.txt").write_bytes(b"parked data")
         resumed = run("resume")
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(os.readlink(self.former), "workbench")
+        self.assertTrue(Path(self.current, history).is_symlink())
         for root in (self.former, self.current):
-            self.assertEqual(Path(root, "original.jsonl").read_bytes(), b"original history")
-            self.assertEqual(Path(root, "latest").read_bytes(), b"history written after the rename")
-            self.assertEqual(Path(root, "race.jsonl").read_bytes(), b"concurrent history")
-        final = Path(self.current, "later.jsonl").stat()
+            self.assertEqual(Path(root, history).read_bytes(), first)
+            self.assertTrue(os.path.samestat(Path(root, history).stat(), os.fstat(writer.fileno())))
+        writer.write(second)
+        writer.flush()
+        for _ in range(2):
+            self.assertEqual(self.module["relocate"](self.home, "test"), "linked")
+            for root in (self.former, self.current):
+                self.assertEqual(Path(root, history).read_bytes(), first + second)
+        for root in (self.former, self.current):
+            self.assertEqual(Path(root, "original.txt").read_bytes(), b"original data")
+            self.assertEqual(Path(root, "latest").read_bytes(), b"data written after the rename")
+            self.assertEqual(Path(root, "race.txt").read_bytes(), b"concurrent data")
+        final = Path(self.current, "later.txt").stat()
         self.assertEqual((final.st_mode, final.st_mtime_ns), (expected.st_mode, expected.st_mtime_ns))
         self.assertEqual((final.st_uid, final.st_gid), (expected.st_uid, expected.st_gid))
         self.assertNotEqual((final.st_dev, final.st_ino), (expected.st_dev, expected.st_ino))
-        self.assertEqual((parked / "original.jsonl").read_bytes(), b"conflicting history")
-        self.assertEqual((parked / "race.jsonl").read_bytes(), b"parked history")
-        self.assertEqual(self.module["relocate"](self.home, "test"), "linked")
+        self.assertEqual((parked / "original.txt").read_bytes(), b"conflicting data")
+        self.assertEqual((parked / "race.txt").read_bytes(), b"parked data")
 
     def test_marker_failure_keeps_current_directory_in_place(self):
         self.former_layout()

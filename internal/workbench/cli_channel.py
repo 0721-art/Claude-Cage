@@ -308,6 +308,23 @@ def update_tools(turn, role, content):
         turn["tools"] = tools
 
 
+def transcript_file(path):
+    if path.is_symlink():
+        if os.name == "posix":
+            resolve = client_runtime().get("recovered_transcript")
+            return resolve(Path.home(), path) if resolve else None
+        return None
+    return path if path.is_file() else None
+
+
+def session_transcript(config, session_id):
+    for path in (config / "projects").glob("*/" + session_id + ".jsonl"):
+        source = transcript_file(path)
+        if source is not None:
+            return source
+    return None
+
+
 def transcript(path):
     turns, seen, workspace, custom_title, auto_title = [], set(), "", "", ""
     if not path or not path.is_file() or path.is_symlink():
@@ -389,7 +406,7 @@ def observed_status(config, session_id, status):
 
 def view(config, session_id, path=None):
     connection, state = connection_for(session_id, config)
-    path = path or next((config / "projects").glob("*/" + session_id + ".jsonl"), None)
+    path = path or session_transcript(config, session_id)
     turns, workspace, title, received = transcript(path)
     native_history = bool(turns)
     # The target creates a JSONL header before writing the resumed history.
@@ -466,7 +483,7 @@ def view_token(config, session_id):
     key = config_key(config)
     states = [(n, s) for n, s in connection_states() if s.get("cli_id") == session_id and config_key(s.get("config")) == key]
     conn, state = connection_for(session_id, config, states)
-    path = next((config / "projects").glob("*/" + session_id + ".jsonl"), None)
+    path = session_transcript(config, session_id)
     def st(t):
         try:
             return [str(t), *stamp(t.stat())]
@@ -581,15 +598,16 @@ def discover(request):
         changed = False
         listed = []
         for path in (config / "projects").glob("*/*.jsonl"):
+            source = transcript_file(path)
+            if source is None:
+                continue
             try:
-                listed.append((path, path.lstat()))
+                listed.append((path, source, source.lstat()))
             except OSError:
                 continue
-        listed.sort(key=lambda item: item[1].st_mtime, reverse=True)
+        listed.sort(key=lambda item: item[2].st_mtime, reverse=True)
         found, current = set(), set()
-        for path, info in listed:
-            if path.is_symlink():
-                continue
+        for path, source, info in listed:
             try:
                 session_id = identifier(path.stem)
             except ValueError:
@@ -600,7 +618,7 @@ def discover(request):
             if isinstance(entry, list) and len(entry) == 4 and entry[0] == sig and entry[3] == SUMMARY_CACHE_VERSION:
                 workspace, title = entry[1], entry[2]
             else:
-                workspace, title = history_summary(path)
+                workspace, title = history_summary(source)
                 summaries[key] = [sig, workspace, title, SUMMARY_CACHE_VERSION]
                 changed = True
             if not any(workspace_within(workspace, root) for root in allowed):
@@ -938,8 +956,8 @@ def prepare_account_switch(request):
                 time.sleep(.05)
     if executing():
         raise ValueError("原进程尚未退出，未启动目标账号")
-    path = next((config / "projects").glob("*/" + sid + ".jsonl"), None)
-    if path is None or path.is_symlink():
+    path = session_transcript(config, sid)
+    if path is None:
         raise ValueError("原会话历史不可用，未切换账号")
     pending = set()
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -1008,9 +1026,10 @@ def purge_session(request):
         raise ValueError("会话目录是符号链接，请检查主机配置")
     paths = list(projects.glob("*/" + session_id + ".jsonl"))
     for path in paths:
-        if path.is_symlink() or path.parent.is_symlink():
+        source = transcript_file(path)
+        if source is None or path.parent.is_symlink():
             raise ValueError("会话历史路径已变化，请检查主机配置")
-        directory, _ = history_summary(path)
+        directory, _ = history_summary(source)
         if not workspace_within(directory, workspace):
             raise ValueError("会话历史与已授权项目不一致")
     key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()

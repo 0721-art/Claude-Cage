@@ -163,14 +163,14 @@ def publish_recovered(source, target):
     if os.path.lexists(target):
         return
     mode = os.lstat(source).st_mode
-    if stat.S_ISREG(mode):
+    if stat.S_ISREG(mode) and not source.endswith(".jsonl"):
         copy_recovered_file(source, target)
     elif stat.S_ISLNK(mode):
         os.symlink(os.readlink(source), target)
     else:
-        # Live sockets and other special files can still be reached in the
-        # retained recovery directory, with their original inode.
-        os.symlink(os.path.abspath(source), target)
+        # An older terminal may still be appending to a transcript. Keep the
+        # normal path on the same inode as that writer and as live sockets.
+        os.symlink(os.path.realpath(source), target)
 
 
 def merge_recovered(source, current):

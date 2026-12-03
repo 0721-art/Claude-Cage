@@ -835,6 +835,57 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(view["connection"], connection)
             self.assertEqual([turn["prompt"] for turn in view["turns"]], ["existing history"])
 
+    @unittest.skipUnless(os.name == "posix", "guest relocation runs on POSIX")
+    def test_recovered_history_reads_appends_through_both_paths(self):
+        account = "a" * 24
+        share = self.home / ".local/share"
+        share.mkdir(parents=True)
+        moved = self.home / "other-volume"
+        moved.mkdir()
+        current = share / "workbench"
+        current.symlink_to(moved)
+        former = share / "cage"
+        former.symlink_to("workbench")
+        relative = Path("claude-accounts", account, "config")
+        name = Path("projects/project", self.session + ".jsonl")
+        recovery = share / "workbench.recovered-fixture"
+        recovery.mkdir(mode=0o700)
+        backing = recovery / "cage" / relative / name
+        backing.parent.mkdir(parents=True)
+        normal = current / relative / name
+        normal.parent.mkdir(parents=True)
+        normal.symlink_to(backing)
+        unrelated = str(uuid.uuid4())
+        (normal.parent / (unrelated + ".jsonl")).symlink_to(backing)
+
+        def append(writer, content):
+            row = {"cwd": self.project, "uuid": str(uuid.uuid4()), "type": "user", "message": {"content": content}}
+            writer.write(json.dumps(row) + "\n")
+            writer.flush()
+
+        with backing.open("a", encoding="utf-8") as writer, patch.object(channel, "running_sessions", return_value=[]):
+            append(writer, "first prompt")
+            config = current / relative
+            request = {"accounts": [account], "workspaces": [self.project]}
+            first = channel.discover(request)
+            self.assertEqual([row["cli_id"] for row in first], [self.session])
+            token = channel.view_token(config, self.session)
+
+            append(writer, "old terminal appended this")
+            self.assertNotEqual(channel.view_token(config, self.session), token)
+            self.assertEqual([row["cli_id"] for row in channel.discover(request)], [self.session])
+            self.assertEqual(channel.view(config, unrelated)["turns"], [])
+            for root in (former, current, moved):
+                self.assertEqual([row["prompt"] for row in channel.view(root / relative, self.session)["turns"]],
+                                 ["first prompt", "old terminal appended this"])
+
+        with patch.object(channel, "active_session", return_value=False):
+            result = channel.purge_session({"cli_id": self.session, "config": str(config),
+                                            "workspace": self.project, "expect_history": True})
+        self.assertEqual(result, {"ok": True})
+        self.assertFalse(os.path.lexists(normal))
+        self.assertTrue(backing.is_file())
+
     def test_history_pairs_tool_only_rows_and_keeps_task_notice(self):
         self.history(self.session, self.project, [
             {"type": "user", "message": {"content": "run"}},

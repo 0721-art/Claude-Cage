@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shlex
 import stat
@@ -28,6 +29,36 @@ _remote_windows = os.name == "nt" and _context.get("CAGE_REMOTE_APP_CONTAINER") 
 # Python 3.13's Windows 0700 ACL omits the package SID. Inherit the existing
 # package-private ACL instead; this does not grant access to any other identity.
 PRIVATE_MODE = 0o777 if _remote_windows else 0o700
+
+
+def recovered_transcript(home, path):
+    """Resolve only a relocation link for the same account and transcript."""
+    if os.name != "posix":
+        return None
+    try:
+        share = (home / ".local/share").resolve(strict=True)
+        workbench = (share / "workbench").resolve(strict=True)
+        relative = (path.parent.resolve(strict=True) / path.name).relative_to(workbench)
+        parts = relative.parts
+        if (len(parts) not in (6, 8) or parts[0] != "claude-accounts" or not re.fullmatch(r"[0-9a-f]{24}", parts[1])
+                or parts[2:4] != ("config", "projects") or path.suffix != ".jsonl"
+                or (len(parts) == 8 and parts[-2] != "subagents")):
+            return None
+        target = path.readlink()
+        archived = target.relative_to(share).parts
+        if not archived or archived[1:] != ("cage", *parts):
+            return None
+        if not re.fullmatch(r"workbench\.recovered-[a-zA-Z0-9_-]{1,64}", archived[0]):
+            return None
+        folder = (share / archived[0]).lstat()
+        if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid() or folder.st_mode & 0o077:
+            return None
+        info = target.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_uid == folder.st_uid and target.resolve(strict=True) == target:
+            return target
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
 
 
 # The environment's URL opener. Only it records which terminal started an
