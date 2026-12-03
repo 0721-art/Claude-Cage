@@ -3678,5 +3678,18 @@
   "Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。Cage 会记住你的授权，关闭主机模式即可撤回。Claude Code 仍按自己的权限设置确认调用。": "Claude wuxuu {0} ku fulin karaa amarro, ka furi karaa barnaamijyo, kana akhrin karaa kuna qori karaa faylal isagoo adeegsanaya rukhsadaha akoonkaaga. Hal mar xaqiiji. Demi habka martigeliyaha si aad rukhsadda ugala noqoto. Claude Code weli wuxuu ku weydiin karaa xaqiijin iyadoo ku xiran dejimaha oggolaanshihiisa.",
   "主机模式的命令和文件工具已获授权，可随时切回每次询问。": "Qalabka amarrada iyo faylasha ee habka martigeliyaha waa la oggolaaday. Waxaad dib u dooran kartaa in mar kasta lagu weydiiyo.",
   "使用主机模式的命令和文件工具前会先询问。": "Xaqiijin ayaa lagu weydiin doonaa ka hor isticmaalka qalabka amarrada iyo faylasha ee habka martigeliyaha.",
-  "可在插件详情中查看和撤回授权。": "Rukhsadaha waad ka eegi kartaa kana noqon kartaa faahfaahinta kordhinta."
+  "可在插件详情中查看和撤回授权。": "Rukhsadaha waad ka eegi kartaa kana noqon kartaa faahfaahinta kordhinta.",
+  "等待审批": "Sugaya oggolaansho",
+  "任务已结束，短暂保持唤醒": "Hawshu way dhammaatay, kombiyuutarku muddo gaaban ayuu soo jeedi doonaa",
+  "Agent 空闲": "Wakiilku wax shaqo ah ma hayo",
+  "电量过低，已暂停": "Waxaa loo hakiyey baytariga oo hooseeya",
+  "Agent 工作时保持唤醒": "Mac ha soo jeedo inta wakiilku shaqaynayo",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "Inta Claude Code ama Codex CLI uu hawl maxalli ah fulinayo, Mac wuu sii shaqayn karaa iyadoo shaashaddu dansan tahay.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "Soo jeedinta waa la damiyey. Mac wuu seexan karaa.",
+  "配对期间始终保持唤醒": "Ha soo jeedo mar kasta oo telefoon ku lammaan yahay",
+  "仅在 Agent 工作时": "Keliya inta wakiilku shaqaynayo",
+  "Agent 防休眠已生效": "Wakiilku wuxuu ka hortagayaa hurdada",
+  "Agent 当前未阻止休眠": "Wakiilku hadda kama hortagayo hurdada",
+  "有效至 {0}": "Ilaa {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "Telefoonka lammaan ayaa kombiyuutarka soo jeedinaya. Shaashaddu sidii caadiga ahayd way dami kartaa."
 }

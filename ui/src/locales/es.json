@@ -3678,5 +3678,18 @@
   "Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。Cage 会记住你的授权，关闭主机模式即可撤回。Claude Code 仍按自己的权限设置确认调用。": "Claude podrá ejecutar comandos, abrir programas y leer y escribir archivos en {0} con los permisos de tu cuenta. Solo tienes que confirmarlo una vez. Desactiva el modo anfitrión para revocar el permiso. Claude Code puede seguir pidiendo confirmación según sus propios permisos.",
   "主机模式的命令和文件工具已获授权，可随时切回每次询问。": "Las herramientas de comandos y archivos del anfitrión tienen permiso. Puedes volver a pedir confirmación en cada uso.",
   "使用主机模式的命令和文件工具前会先询问。": "Se pedirá confirmación antes de usar las herramientas de comandos y archivos del anfitrión.",
-  "可在插件详情中查看和撤回授权。": "Puedes consultar y revocar los permisos en los detalles del complemento."
+  "可在插件详情中查看和撤回授权。": "Puedes consultar y revocar los permisos en los detalles del complemento.",
+  "等待审批": "Pendiente de aprobación",
+  "任务已结束，短暂保持唤醒": "Tarea finalizada, se mantiene activo unos instantes",
+  "Agent 空闲": "Agente inactivo",
+  "电量过低，已暂停": "En pausa por batería baja",
+  "Agent 工作时保持唤醒": "Evitar el reposo mientras trabaja el agente",
+  "本地 Claude Code 或 Codex CLI 执行任务时，Mac 可以熄屏并继续运行。": "El Mac puede seguir ejecutando tareas locales de Claude Code o Codex CLI con la pantalla apagada.",
+  "保持唤醒已关闭，Mac 可正常休眠。": "La protección está desactivada. El Mac puede entrar en reposo.",
+  "配对期间始终保持唤醒": "Siempre que haya un teléfono emparejado",
+  "仅在 Agent 工作时": "Solo mientras trabaja el agente",
+  "Agent 防休眠已生效": "El agente impide el reposo",
+  "Agent 当前未阻止休眠": "El agente no impide el reposo en este momento",
+  "有效至 {0}": "Hasta las {0}",
+  "已配对手机正在让主机保持唤醒，屏幕可正常熄灭。": "El teléfono emparejado mantiene activo el equipo. La pantalla puede apagarse normalmente."
 }

@@ -659,6 +659,7 @@ func (s *Server) stopEnvironment() (returned error) {
 		}
 	}
 	s.mu.Unlock()
+	s.stopAgentAwake(true)
 	s.terminals.closeAll()
 	s.mobileCLI.stopAll()
 	s.desktopAppOps.cancelAll()
