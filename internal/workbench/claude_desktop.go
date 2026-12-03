@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,10 +20,18 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
+type claudeDesktopTestHooks struct {
+	inspect      func(context.Context) (map[string]desktopObservation, error)
+	stopDefault  func(context.Context) error
+	startDefault func() error
+	maintenance  func(context.Context, string) error
+}
+
 type claudeDesktopState struct {
 	Installed         bool    `json:"installed"`
 	Version           string  `json:"version"`
 	Running           bool    `json:"running"`
+	AnyRunning        bool    `json:"any_running,omitempty"`
 	Failed            bool    `json:"failed"`
 	Managed           bool    `json:"managed"`
 	NativeUserSession bool    `json:"native_user_session,omitempty"`
@@ -28,7 +40,7 @@ type claudeDesktopState struct {
 }
 
 const claudeDesktopSnapshot = `python3 - <<'CAGE_DESKTOP_STATE'
-import json, subprocess
+import json, re, subprocess
 from pathlib import Path
 def run(*args):
     return subprocess.run(args, capture_output=True, text=True).stdout.strip()
@@ -36,7 +48,13 @@ package=run('dpkg-query','-W','-f=${Status}\n${Version}','claude-desktop').split
 installed=bool(package and package[0]=='install ok installed')
 state=run('systemctl','is-active','cage-claude-desktop.service')
 result=run('systemctl','show','--property=Result','--value','cage-claude-desktop.service') if state=='failed' else ''
-print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','failed':state=='failed','managed':Path('/run/cage-desktop/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
+any_running=state=='active'
+if not any_running and Path('/run').is_dir():
+    for folder in Path('/run').glob('desktop-*'):
+        if re.fullmatch(r'desktop-[0-9a-f]{24}', folder.name) and not (folder/'browser-only').is_file() and run('systemctl','is-active',folder.name+'.service')=='active':
+            any_running=True
+            break
+print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','any_running':any_running,'failed':state=='failed','managed':Path('/run/cage-desktop/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
 CAGE_DESKTOP_STATE`
 
 func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +100,7 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
-		case "install", "update":
+		case "install":
 			s.mu.Lock()
 			allowed := s.toolsNetworkAllowedLocked()
 			s.mu.Unlock()
@@ -96,10 +114,9 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			tls12Compat := s.preferences.InstallTLS12Compat
 			s.mu.Unlock()
 			script := cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
-			if action == "update" {
-				script = "set -e\nsudo systemctl stop cage-claude-desktop.service\n" + script
-			}
 			return RunMaintenanceScript(s.operationContext(), s.configPath, script, s.jobs.execution(), s.jobs.execution())
+		case "update":
+			return s.updateClaudeDesktop()
 		case "start":
 			return s.startClaudeDesktop()
 		default:
@@ -107,6 +124,197 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			return s.runDesktopScript("sudo systemctl stop cage-claude-desktop.service", 30*time.Second)
 		}
 	})
+}
+
+func (s *Server) updateClaudeDesktop() error {
+	ctx := s.operationContext()
+	s.mu.Lock()
+	allowed := s.toolsNetworkAllowedLocked()
+	tls12Compat := s.preferences.InstallTLS12Compat
+	s.mu.Unlock()
+	if !allowed {
+		return errors.New("工作台正在退出，请稍后重试安装")
+	}
+	stopMonitor := s.keepNetworkAliveDuringInstall(ctx)
+	defer stopMonitor()
+
+	observed := map[string]desktopObservation{}
+	if s.accountDesktopsSupported() {
+		inspectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		var err error
+		if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.inspect != nil {
+			observed, err = s.claudeDesktopHooks.inspect(inspectCtx)
+		} else {
+			observed, err = s.inspectDesktops(inspectCtx)
+		}
+		cancel()
+		if err != nil {
+			return executionFailure("读取 Claude Desktop 状态", err, s.jobs.snapshot().Log)
+		}
+	} else {
+		checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		out, err := s.guestQuick(checkCtx, "if systemctl is-active --quiet cage-claude-desktop.service; then echo running; else echo stopped; fi")
+		cancel()
+		if err != nil {
+			return err
+		}
+		observed["default"] = desktopObservation{Running: strings.TrimSpace(string(out)) == "running"}
+	}
+
+	// The guest can remain stopped after a package error or controller restart.
+	// Record the active instances and their native login before stopping any.
+	recoveryPath := filepath.Join(s.instanceDir(), "claude-desktop-update.json")
+	pending := map[string]*claudeGuestSnapshot{}
+	if data, err := os.ReadFile(recoveryPath); err == nil {
+		if err := json.Unmarshal(data, &pending); err != nil || pending == nil {
+			return errors.New("无法读取 Claude Desktop 更新前的窗口记录")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	var active []string
+	for id, window := range observed {
+		if !window.Running || window.BrowserOnly {
+			continue
+		}
+		active = append(active, id)
+		var captured *claudeGuestSnapshot
+		if login := window.Identity; login != nil {
+			captured = &claudeGuestSnapshot{LoggedIn: login.LoggedIn, Email: login.Email, Organization: login.Organization}
+		}
+		pending[id] = captured
+	}
+	// Only a currently observed guest directory can adopt a legacy binding.
+	// A previous update's record must not recreate a subsequently deleted one.
+	if len(active) > 0 && s.accountDesktopsSupported() {
+		s.claudeAccounts.mu.Lock()
+		list, err := s.loadClaudeAccounts()
+		if err == nil && list.migrateDesktopInstances(observed) {
+			err = s.saveClaudeAccounts(list)
+		}
+		s.claudeAccounts.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if len(pending) > 0 {
+		if err := writePrivate(recoveryPath, pending); err != nil {
+			return err
+		}
+	}
+	defer func() { s.desktopStatus.invalidate(); s.desktopCatalogRevision.Add(1) }()
+	slices.Sort(active)
+	// Close the default last, and restore it first.
+	if i := slices.Index(active, "default"); i >= 0 {
+		active = append(slices.Delete(active, i, i+1), "default")
+	}
+	var stopped []string
+	if len(active) > 0 {
+		s.setMessage("正在关闭 Claude Desktop…")
+	}
+	for _, id := range active {
+		var err error
+		if id == "default" {
+			if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.stopDefault != nil {
+				err = s.claudeDesktopHooks.stopDefault(ctx)
+			} else {
+				err = s.runDesktopScript("sudo systemctl stop cage-claude-desktop.service", 30*time.Second)
+			}
+		} else {
+			err = s.stopDesktopInstance(ctx, id)
+		}
+		if err != nil {
+			// Maintenance has not started. Reopen only the windows we closed.
+			return errors.Join(err, s.restoreUpdatedDesktops(ctx, recoveryPath, pending, stopped, observed))
+		}
+		stopped = append(stopped, id)
+		window := observed[id]
+		window.Running = false
+		observed[id] = window
+	}
+	s.setMessage("正在把 Claude Desktop 更新到官方最新版本，可在操作详情查看进度…")
+	script := "set -e\nsudo systemctl stop cage-claude-desktop.service\n" + cage.InstallTLS12Prelude(tls12Compat) + cage.ClaudeDesktopInstallScript()
+	var err error
+	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
+		err = s.claudeDesktopHooks.maintenance(ctx, script)
+	} else {
+		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
+	}
+	if err != nil {
+		return err
+	}
+	ids := slices.Sorted(maps.Keys(pending))
+	if err := s.restoreUpdatedDesktops(ctx, recoveryPath, pending, ids, observed); err != nil {
+		return fmt.Errorf("Claude Desktop 已更新，但重新打开失败：%w", err)
+	}
+	return nil
+}
+
+// Apply the native identities after closing their old execution scopes, then
+// start the current owners. Several old IDs can refer to the same destination.
+func (s *Server) restoreUpdatedDesktops(ctx context.Context, path string, pending map[string]*claudeGuestSnapshot, ids []string, observed map[string]desktopObservation) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.claudeAccounts.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	if err == nil {
+		changed := false
+		for _, id := range ids {
+			if identity := pending[id]; identity != nil && list.DesktopRedirects[id] == "" {
+				bound, _, _ := list.bindDesktop(id, *identity)
+				changed = changed || bound
+			}
+		}
+		if changed {
+			err = s.saveClaudeAccounts(list)
+		}
+	}
+	s.claudeAccounts.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.setMessage("正在打开 Claude Desktop…")
+	if i := slices.Index(ids, "default"); i > 0 {
+		ids = append([]string{"default"}, slices.Delete(ids, i, i+1)...)
+	}
+	var failures []error
+	for _, id := range ids {
+		dest := id
+		if redirect := list.DesktopRedirects[id]; redirect != "" {
+			dest = redirect
+		}
+		if list.hasDesktop(dest) && !observed[dest].Running {
+			if dest == "default" {
+				if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.startDefault != nil {
+					err = s.claudeDesktopHooks.startDefault()
+				} else {
+					err = s.startClaudeDesktop()
+				}
+			} else {
+				var owner claudeAccount
+				if a := list.desktopOwner(dest); a != nil {
+					owner = *a
+				}
+				err = s.changeAccountDesktop(ctx, dest, owner, "start")
+			}
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			observed[dest] = desktopObservation{Running: true}
+		}
+		delete(pending, id)
+	}
+	if len(pending) > 0 {
+		err = writePrivate(path, pending)
+	} else {
+		err = os.Remove(path)
+	}
+	return errors.Join(append(failures, err)...)
 }
 
 func (s *Server) startClaudeDesktop() error {
