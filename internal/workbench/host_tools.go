@@ -217,6 +217,7 @@ func (s *Server) startHostTools(serving bool) error {
 	if !slices.Contains(off, hostCommandsPlugin) {
 		plugins = append(plugins, hostbridge.Command{
 			Dirs:          s.hostToolDirs,
+			DefaultDir:    s.hostActiveProjectDir,
 			MapDir:        paths.FromGitBash,
 			Approve:       approvals.approve,
 			ApproveFile:   approvals.approveFile,

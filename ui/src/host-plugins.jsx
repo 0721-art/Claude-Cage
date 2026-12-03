@@ -23,7 +23,7 @@ const permissions = {
 const builtIn = {
   commands: {
     title: "主机模式",
-    description: "开启后允许 Claude 无挂载读写本机任意文件、运行本机命令与软件（如 Codex、QQ 等），并将终端命令默认路由到本机；停用后恢复纯环境隔离。",
+    description: "允许 Claude 直接访问本机文件和软件，优先在本机运行命令。共享项目可直接编辑，环境内的 Bash 仍可使用。",
   },
 };
 const toolNotes = {
@@ -986,7 +986,7 @@ function Detail({ model, name, onConfirm, onPage }) {
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : tr("插件已停用")}</strong>
-        <p>{plugin.built_in && name === "commands" ? tr("当前仅在隔离环境内运行，Claude 无法访问本机文件与软件。打开上方开关即可切回主机模式。") : tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
+        <p>{tr("插件不会运行，Claude 也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>

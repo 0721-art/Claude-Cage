@@ -130,11 +130,11 @@ func TestHostModeSwitchPublishesClientPermissions(t *testing.T) {
 		return settings.Permissions
 	}
 	p := change(`{"enabled":true,"plugin":"commands","on":true,"always":true}`)
-	if len(p["allow"]) != 0 || !slices.Contains(p["deny"], "mcp__terminal__run_in_terminal") {
+	if len(p["allow"]) != 0 || !slices.Equal(p["deny"], []string{"mcp__terminal__run_in_terminal"}) {
 		t.Fatalf("client did not get the scope confirmed on the plugin page: %v", p)
 	}
 	p = change(`{"plugin":"commands","always":false}`)
-	if len(p["allow"]) != 0 || !slices.Contains(p["deny"], "Bash") {
+	if len(p["allow"]) != 0 || !slices.Equal(p["deny"], []string{"mcp__terminal__run_in_terminal"}) {
 		t.Fatalf("ask mode did not restore per-call approval: %v", p)
 	}
 	if p = change(`{"plugin":"commands","on":false}`); len(p) != 0 {

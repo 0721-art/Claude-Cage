@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -82,6 +83,40 @@ func TestHostModeCommandRunsWithoutAnyProjectAndSupportsStdinEnv(t *testing.T) {
 	}
 	if !strings.Contains(out.Output, "codex-collab|hello-from-stdin") {
 		t.Fatalf("unexpected output: %q", out.Output)
+	}
+}
+
+func TestHostModeCommandUsesCurrentProjectOrHome(t *testing.T) {
+	home, other, active := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	c := Command{
+		AllowAnyDir: true,
+		Dirs:        func() []string { return []string{other, active} },
+	}
+	for _, tc := range []struct {
+		name, current, requested, dir string
+		inProject                     bool
+	}{
+		{"active shared project", active, "", active, true},
+		{"no active host project", "", "", home, false},
+		{"explicit shared directory", "", other, other, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.DefaultDir = func() string { return tc.current }
+			wantDir, err := paths.Resolve(tc.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantProject := ""
+			if tc.inProject {
+				wantProject = wantDir
+			}
+			dir, project, err := c.resolveDir(tc.requested)
+			if err != nil || dir != wantDir || project != wantProject {
+				t.Fatalf("resolveDir(%q) = %q, %q, %v; want %q, %q", tc.requested, dir, project, err, wantDir, wantProject)
+			}
+		})
 	}
 }
 

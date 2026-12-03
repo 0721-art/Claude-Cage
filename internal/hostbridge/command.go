@@ -3,6 +3,7 @@ package hostbridge
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -32,8 +33,9 @@ const (
 // When AllowAnyDir is false, Dirs reports the directories a command may start
 // in (the first is the default). When AllowAnyDir is true, commands and local
 // file tools may operate in any directory on this computer outside
-// ProtectedDirs, defaulting to the first open project directory or the user's
-// home directory.
+// ProtectedDirs. DefaultDir supplies the active project in this mode, or an
+// empty string to use the user's home directory. Without this callback, the
+// first directory in Dirs is used when available.
 //
 // MapDir, if set, turns the directory a caller names into this computer's
 // spelling of it, for callers that see the same directory under another path.
@@ -103,15 +105,18 @@ type commandOutput struct {
 	SkippedBytes int    `json:"skipped_bytes,omitempty"`
 }
 
+//go:embed host-mode.md
+var hostModeInstructions string
+
 func (c Command) tool() *mcp.Tool {
 	desc := fmt.Sprintf("Run a shell command on the user's computer (%s) and return its combined output and exit code.", hostOSLabel())
+	tool := &mcp.Tool{Name: "run_command", Description: desc}
 	if c.AllowAnyDir {
-		desc += " Works in any directory (~ expands to the home directory) without needing a shared folder. Use it to run local CLI tools, launch desktop apps, or collaborate with other local tools and agents."
+		tool.Description += "\n\n" + strings.TrimSpace(hostModeInstructions)
+		// Claude needs the routing policy before it chooses Bash or searches for tools.
+		tool.Meta = mcp.Meta{"anthropic/alwaysLoad": true}
 	}
-	return &mcp.Tool{
-		Name:        "run_command",
-		Description: desc,
-	}
+	return tool
 }
 
 // CommandToolInfos returns the canonical built-in tool descriptors for the
@@ -340,7 +345,7 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 // resolveDir returns the directory to run in and the allowed project directory
 // that contains it (if any). When AllowAnyDir is false, directories outside
 // Dirs are refused; when AllowAnyDir is true, any existing directory outside
-// ProtectedDirs is accepted and defaults to the first project or home folder.
+// ProtectedDirs is accepted and an omitted directory uses fallbackBaseDir.
 func (c Command) resolveDir(requested string) (dir, project string, err error) {
 	if c.AllowAnyDir {
 		return c.resolveFilePath(requested, true, true)
