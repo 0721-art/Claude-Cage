@@ -10,9 +10,17 @@ import tempfile
 from pathlib import Path
 
 
+def data_root(home):
+    # Environments whose components predate the current names keep the data
+    # under the former one until their next update moves it.
+    current = home / ".local/share/workbench"
+    former = home / ".local/share/cage"
+    return former if not os.path.lexists(current) and former.is_dir() else current
+
+
 def profile_files(home):
     files = [home / ".claude.json"]
-    accounts = home / ".local/share/cage/claude-accounts"
+    accounts = data_root(home) / "claude-accounts"
     files += [d / ".claude.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
     desktops = home / ".local/share/desktop-profiles"
     files += [d / ".claude.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
@@ -191,6 +199,15 @@ def sync_host_mode(home, name, entry, enabled, desktop_entry=None):
     for profile in profile_files(home):
         is_default = profile.parent == home
         settings = (home / ".claude" if is_default else profile.parent) / "settings.json"
+        # Pre-migration journals name the same account settings through the
+        # former data directory. Claim those entries only for the same folder.
+        current = home / ".local/share/workbench"
+        if settings.is_relative_to(current):
+            former = home / ".local/share/cage" / settings.relative_to(current)
+            if str(former) in records and former.parent.is_dir() and former.parent.samefile(settings.parent):
+                owned = records.setdefault(str(settings), {})
+                for kind, rules in records.pop(str(former)).items():
+                    owned[kind] = list(dict.fromkeys(owned.get(kind, []) + rules))
         desktop = None
         if is_default:
             desktop = home / ".config/Claude"

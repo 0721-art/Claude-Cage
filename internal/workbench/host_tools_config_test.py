@@ -1,6 +1,7 @@
 """Temporary fixtures only; never inspect the actual user's home."""
 import importlib.util
 import json
+import runpy
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,8 +23,22 @@ class HostToolsConfigTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
 
+    def test_disable_after_account_settings_relocated(self):
+        former = self.home / ".local/share/cage"
+        relative = Path("claude-accounts", "a" * 24, "config")
+        account = former / relative
+        account.mkdir(parents=True)
+        (account / "settings.json").write_text(json.dumps({"permissions": {"deny": ["WebFetch"]}}))
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        relocate = runpy.run_path(str(Path(__file__).parents[1] / "cage/data-relocate.py"))["relocate"]
+        relocate(str(self.home), "test")
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=False)
+        settings = self.home / ".local/share/workbench" / relative / "settings.json"
+        self.assertEqual(json.loads(settings.read_text()), {"permissions": {"deny": ["WebFetch"]}})
+        self.assertFalse(config.host_mode_state_file(self.home).exists())
+
     def test_every_profile_is_found(self):
-        account = self.home / ".local/share/cage/claude-accounts/work/config"
+        account = self.home / ".local/share/workbench/claude-accounts/work/config"
         account.mkdir(parents=True)
         desktop_code = self.home / ".local/share/desktop-profiles/0123456789abcdef01234567/code"
         desktop_code.mkdir(parents=True)

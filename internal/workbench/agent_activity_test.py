@@ -77,6 +77,12 @@ class GuestActivityTests(unittest.TestCase):
         (owner / "stat").unlink()
         self.assertEqual([], self.claude_snapshot(self.now)["tasks"])
 
+    def test_managed_account_in_a_fresh_environment(self):
+        registry = self.root / ".local/share/workbench/claude-accounts" / ("a" * 24) / "config/sessions"
+        self.process(315)
+        self.claude(registry, str(uuid.uuid4()), 315, "busy")
+        self.assertEqual(["running"], [task["state"] for task in self.claude_snapshot(self.now)["tasks"]])
+
     def writer(self, proc, source, state, fd=4):
         sid = str(uuid.uuid4())
         path = self.root / "sessions" / ("rollout-2026-11-10T00-00-00-" + sid + ".jsonl")

@@ -58,7 +58,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\nprintf '%s\\n' \"$TEST_IDENTITY\"\n"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				script := strings.ReplaceAll(guestOpen, "/etc/claude-cage/browser-control.json", config)
+				script := strings.ReplaceAll(guestOpen, "/etc/workbench/browser-control.json", config)
 				script = strings.ReplaceAll(script, "http://127.0.0.1:18500", server.URL)
 				script = strings.ReplaceAll(script, "/usr/bin/node", "\"$TEST_NODE\"")
 				code := "0"
@@ -73,7 +73,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 				}
 				args = append(args, tc.url)
 				cmd := exec.Command("sh", args...)
-				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_NODE="+node, "TEST_IDENTITY="+identity, "CALLBACK_EXIT="+code, "CAGE_CLAUDE_LOGIN="+login)
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_NODE="+node, "TEST_IDENTITY="+identity, "CALLBACK_EXIT="+code, "LOGIN_ID="+login)
 				out, err := cmd.CombinedOutput()
 				if tc.fail {
 					if err == nil {
@@ -404,15 +404,15 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 		wantPaths  []string
 		wantNewURL string
 	}{
-		{"default-desktop-en-update", "/run/cage-desktop", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/desktop-update"}, ""},
-		{"default-desktop-zh-update", "/run/cage-desktop", "https://code.claude.com/docs/zh-CN/desktop-linux/#update", http.StatusOK, []string{"/desktop-update"}, ""},
-		{"default-desktop-unlocalized-query", "/run/cage-desktop", "https://code.claude.com/docs/desktop-linux?source=app#update", http.StatusOK, []string{"/desktop-update"}, ""},
-		{"fallback-when-no-workbench", "/run/cage-desktop", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusConflict, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
-		{"fallback-when-old-agent", "/run/cage-desktop", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusNotFound, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
-		{"non-update-fragment", "/run/cage-desktop", "https://code.claude.com/docs/en/desktop-linux#install", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux#install"},
-		{"no-fragment", "/run/cage-desktop", "https://code.claude.com/docs/en/desktop-linux", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux"},
-		{"other-doc-page", "/run/cage-desktop", "https://code.claude.com/docs/en/other#update", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/other#update"},
-		{"spoofed-userinfo", "/run/cage-desktop", "https://code.claude.com@evil.example/docs/en/desktop-linux#update", http.StatusOK, []string{"/new"}, "https://code.claude.com@evil.example/docs/en/desktop-linux#update"},
+		{"default-desktop-en-update", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/desktop-update"}, ""},
+		{"default-desktop-zh-update", "/run/desktop-session", "https://code.claude.com/docs/zh-CN/desktop-linux/#update", http.StatusOK, []string{"/desktop-update"}, ""},
+		{"default-desktop-unlocalized-query", "/run/desktop-session", "https://code.claude.com/docs/desktop-linux?source=app#update", http.StatusOK, []string{"/desktop-update"}, ""},
+		{"fallback-when-no-workbench", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusConflict, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
+		{"fallback-when-old-agent", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusNotFound, []string{"/desktop-update", "/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
+		{"non-update-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux#install", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux#install"},
+		{"no-fragment", "/run/desktop-session", "https://code.claude.com/docs/en/desktop-linux", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux"},
+		{"other-doc-page", "/run/desktop-session", "https://code.claude.com/docs/en/other#update", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/other#update"},
+		{"spoofed-userinfo", "/run/desktop-session", "https://code.claude.com@evil.example/docs/en/desktop-linux#update", http.StatusOK, []string{"/new"}, "https://code.claude.com@evil.example/docs/en/desktop-linux#update"},
 		{"outside-claude-desktop", "/tmp/shell-session", "https://code.claude.com/docs/en/desktop-linux#update", http.StatusOK, []string{"/new"}, "https://code.claude.com/docs/en/desktop-linux#update"},
 		{"direct-desktop-update-flag", "/tmp/shell-session", "--desktop-update", http.StatusOK, []string{"/desktop-update"}, ""},
 	} {
@@ -445,7 +445,7 @@ func TestGuestOpenRoutesClaudeDesktopUpdateLink(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\nprintf 'cage\\n'\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			script := strings.ReplaceAll(guestOpen, "/etc/claude-cage/browser-control.json", config)
+			script := strings.ReplaceAll(guestOpen, "/etc/workbench/browser-control.json", config)
 			script = strings.ReplaceAll(script, "http://127.0.0.1:18500", server.URL)
 			script = strings.ReplaceAll(script, "/usr/bin/node", "\"$TEST_NODE\"")
 			cmd := exec.Command("sh", "-c", script, "open", tc.url)
@@ -482,7 +482,7 @@ func TestGuestOpenClaudeDesktopUpdateIsolatedNamespace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$TEST_SUDO_LOG\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(guestOpen, "/run/cage-desktop", runtimeDir)
+	script := strings.ReplaceAll(guestOpen, "/run/desktop-session", runtimeDir)
 	cmd := exec.Command("sh", "-c", script, "open", "https://code.claude.com/docs/en/desktop-linux#update")
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "XDG_RUNTIME_DIR="+runtimeDir, "TEST_SUDO_LOG="+logPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -492,7 +492,7 @@ func TestGuestOpenClaudeDesktopUpdateIsolatedNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(logged), "nsenter --net=/proc/1/ns/net") || !strings.Contains(string(logged), "/usr/local/bin/cage-open --desktop-update") {
+	if !strings.Contains(string(logged), "nsenter --net=/proc/1/ns/net") || !strings.Contains(string(logged), "/usr/local/bin/xdg-open --desktop-update") {
 		t.Fatalf("unexpected isolated-netns update command: %q", string(logged))
 	}
 }
@@ -542,7 +542,7 @@ func TestDesktopAuthBrowserRoutesClaudeDesktopUpdateLink(t *testing.T) {
 				t.Fatal(err)
 			}
 			scriptPath := filepath.Join(dir, "desktop-auth-browser.py")
-			patched := strings.ReplaceAll(desktopAuthBrowser, `DESKTOP_UPDATE_OPENER = "/usr/local/bin/cage-open"`, `DESKTOP_UPDATE_OPENER = "`+opener+`"`)
+			patched := strings.ReplaceAll(desktopAuthBrowser, `DESKTOP_UPDATE_OPENER = "/usr/local/bin/xdg-open"`, `DESKTOP_UPDATE_OPENER = "`+opener+`"`)
 			if err := os.WriteFile(scriptPath, []byte(patched), 0o700); err != nil {
 				t.Fatal(err)
 			}

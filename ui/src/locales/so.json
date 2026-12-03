@@ -3698,5 +3698,9 @@
   "紫色": "Buluug-guduud",
   "代码": "Koodh",
   "文档": "Dukumentiyo",
-  "实验": "Tijaabo"
+  "实验": "Tijaabo",
+  "设备已改名": "Magaca qalabka waa la beddelay",
+  "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
+  "新名称": "magac cusub",
+  "知道了": "Waan fahmay"
 }
