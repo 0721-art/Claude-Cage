@@ -432,6 +432,63 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertFalse(state.exists())
 
 
+    def test_terminal_rule_revoke_keeps_the_users_copy_across_a_retry(self):
+        rule = "mcp__terminal__run_in_terminal"
+        settings = self.home / ".claude/settings.json"
+        other = self.home / ".local/share/workbench/claude-accounts/work/config/settings.json"
+        user = {"deny": ["Bash"], "ask": ["Edit"], "allow": ["Read(./notes)"]}
+        self.write_json(settings, {"permissions": user})
+        self.write_json(other, {})
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        data = json.loads(settings.read_text())
+        data["permissions"]["deny"].append(rule)
+        self.write_json(settings, data)
+        original = other.read_text()
+        other.write_text("{")
+        with self.assertRaisesRegex(ValueError, "retry permission cleanup"):
+            config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text())["permissions"], {**user, "deny": ["Bash", rule]})
+        other.write_text(original)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text())["permissions"], {**user, "deny": ["Bash", rule]})
+        self.assertFalse(config.host_mode_state_file(self.home).exists())
+
+    def test_first_enable_does_not_replace_a_settings_file_created_by_the_client(self):
+        settings = self.home / ".claude/settings.json"
+        user = {"permissions": {"ask": ["Edit"], "deny": ["mcp__terminal__run_in_terminal"]}}
+        write = config.write_private
+
+        def create_settings(path, *args, **kwargs):
+            if path == settings and not path.exists():
+                self.write_json(path, user)
+            return write(path, *args, **kwargs)
+
+        with patch.object(config, "write_private", create_settings):
+            with self.assertRaises(OSError):
+                config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        self.assertEqual(json.loads(settings.read_text()), user)
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), user)
+
+    def test_terminal_rule_revoke_retries_when_the_client_changes_its_settings(self):
+        settings = self.home / ".claude/settings.json"
+        config.configure(self.home, "computer", ENTRY, "# relay", host_mode=True)
+        write = config.write_private
+
+        def client_edit(path, *args, **kwargs):
+            if path == settings:
+                current = json.loads(path.read_text())
+                current["permissions"]["ask"] = ["Edit"]
+                self.write_json(path, current)
+            return write(path, *args, **kwargs)
+
+        with patch.object(config, "write_private", client_edit):
+            with self.assertRaises(OSError):
+                config.unconfigure(self.home, "computer", ENTRY)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), {"permissions": {"ask": ["Edit"]}})
+
     def test_host_mode_keeps_guest_bash_and_restores_only_its_terminal_rules(self):
         default_settings = self.home / ".claude/settings.json"
         default_settings.parent.mkdir(parents=True)

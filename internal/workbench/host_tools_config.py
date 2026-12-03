@@ -37,6 +37,9 @@ def desktop_config_dirs(home):
     return dirs
 
 
+MISSING = object()
+
+
 def write_private(path, text, mode=0o600, *, original=None):
     """Replaces path in one step; returns whether its content changed."""
     try:
@@ -50,9 +53,14 @@ def write_private(path, text, mode=0o600, *, original=None):
         with os.fdopen(handle, "w", encoding="utf-8") as output:
             output.write(text)
         os.chmod(temporary, mode)
-        if original is not None and path.read_bytes() != original:
-            raise OSError("settings changed during migration")
-        os.replace(temporary, path)
+        if original is MISSING:
+            # Install only if the client has not created its own settings meanwhile.
+            os.link(temporary, path)
+            os.unlink(temporary)
+        else:
+            if original is not None and path.read_bytes() != original:
+                raise OSError("client settings changed during synchronization")
+            os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)
         raise
@@ -147,8 +155,10 @@ def update_rules(path, desired, records, state_path):
     if not desired and not previous:
         return
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        original = path.read_bytes()
+        data = json.loads(original.decode("utf-8"))
     except FileNotFoundError:
+        original = MISSING
         data = {}
     except ValueError:
         if previous:
@@ -161,6 +171,8 @@ def update_rules(path, desired, records, state_path):
         return
     permissions = dict(permissions)
     owned = {}
+    pending = {}
+    retained_ownership = {}
     for kind in ("allow", "deny"):
         current = permissions.get(kind, [])
         if not isinstance(current, list):
@@ -172,7 +184,18 @@ def update_rules(path, desired, records, state_path):
         added = [rule for rule in wanted if rule not in current or rule in prior]
         if added:
             owned[kind] = added
-        values = [rule for rule in current if rule not in prior or rule in wanted]
+        values = list(current)
+        retained = set(prior)
+        for rule in prior:
+            if rule not in wanted and rule in values:
+                values.remove(rule)
+                if rule in values:
+                    # The user added another copy. A retry must not remove it.
+                    retained.discard(rule)
+        if retained:
+            retained_ownership[kind] = sorted(retained)
+        if retained or added:
+            pending[kind] = sorted(retained.union(added))
         values.extend(rule for rule in wanted if rule not in values)
         if values != current:
             if values:
@@ -183,17 +206,27 @@ def update_rules(path, desired, records, state_path):
     if permissions != data.get("permissions", {}):
         # Journal new entries before writing settings. Keep ownership of removals
         # until settings are replaced so an interrupted revoke can be retried.
-        pending = {kind: sorted(set(previous.get(kind, []) + owned.get(kind, [])))
-                   for kind in previous.keys() | owned.keys()}
-        if pending != previous:
-            records[key] = pending
+        def journal(ownership):
+            if ownership:
+                records[key] = ownership
+            else:
+                records.pop(key, None)
             save_managed_rules(state_path, records)
+
+        if pending != previous:
+            journal(pending)
         if permissions:
             data["permissions"] = permissions
         else:
             data.pop("permissions", None)
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-        write_private(path, json.dumps(data, indent=2), mode)
+        try:
+            write_private(path, json.dumps(data, indent=2), mode, original=original)
+        except OSError:
+            # A failed write contributed no new rules to this client.
+            if retained_ownership != pending:
+                journal(retained_ownership)
+            raise
     if owned:
         records[key] = owned
     else:
