@@ -90,8 +90,11 @@ test("device diagnostics translate check labels and preserve observed hardware f
 test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend errors across all 14 languages", () => {
   const errLocalNode = "本机代理端口不能用作节点。请导入原客户端的具体节点，在 Cage 中按中转到最终出口的顺序重新配置并应用";
   const samples = [
+    "Windows 系统提交余量不足 3 GiB（本次瞬时采样：可用物理内存 17.8 GiB，系统提交余量（提交上限减已提交量）2.1 GiB）",
     "启动 Linux 基础环境失败：虚拟机内存分配失败。请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试。",
     "准备 Linux 环境失败：Windows 可用物理内存不足 3 GiB。请关闭占用内存的应用，释放内存后重试。",
+    "启动环境失败：Windows 系统提交余量不足 3 GiB。提交余量是系统提交上限减已提交量的瞬时采样，与可用物理内存分开计算，本次数值见操作详情。请关闭占用内存的应用以释放提交额度，或使用系统管理大小的页面文件后重试。",
+    "启动环境失败：虚拟机内存分配失败。可用物理内存和 Windows 系统提交余量都可能不足，且随时变化。请关闭占用内存的应用以释放内存和提交额度，或在“计算资源”中调低内存上限；提交余量持续偏低时，可改用系统管理大小的页面文件。",
     errLocalNode,
     `节点 "local-socks" 需要迁移：${errLocalNode}`,
     `没有可导入的节点，已跳过 2 个；第 1 个节点 "socks1"：${errLocalNode}；第 2 个节点 "bad"：节点协议暂不支持`,
@@ -116,6 +119,8 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "启动环境失败：代理出口预检未通过，首跳状态未确定，请检查宿主机经物理网卡到首跳节点端口的连接。等待响应超时",
     "恢复联网失败：等待响应超时。请重新检测；仍失败时导出诊断包。",
     "恢复代理连接失败：程序提前结束（退出码 1），未返回可识别的原因。连接恢复后会自动重试，也可手动重新检测。",
+    "Claude Code 正在安装或更新，请等待完成后重试",
+    "未找到官方 Claude Code CLI，请先在环境中安装后重试",
   ];
 
   for (const { id } of languages) {

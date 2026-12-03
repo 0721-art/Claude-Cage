@@ -609,6 +609,8 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 	return snapshot, nil
 }
 
+const claudeInstallPendingMessage = "Claude Code 正在安装或更新，请等待完成后重试"
+
 func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	exitCode := -1
 	var exitErr *exec.ExitError
@@ -630,6 +632,12 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	case isAccountProbeNamespacePermissionError(lower):
 		return &accountProbeError{
 			message:  "无法隔离读取账号状态：客机命名空间或 sudo 权限受限，请检查客机 unshare/user namespace 权限" + exitSuffix,
+			cause:    err,
+			exitCode: exitCode,
+		}
+	case strings.Contains(stderr, "Claude Code 正在安装或更新"):
+		return &accountProbeError{
+			message:  claudeInstallPendingMessage,
 			cause:    err,
 			exitCode: exitCode,
 		}
