@@ -126,7 +126,7 @@ func TestGuestConnectionSnapshotDetectsInterruptedStart(t *testing.T) {
 	for _, state := range []string{"current", "missing", "outdated", "interrupted", "interrupted-during-read"} {
 		t.Run(state, func(t *testing.T) {
 			dir := filepath.ToSlash(t.TempDir())
-			if err := os.MkdirAll(filepath.Join(dir, ".config", "claude-cage"), 0700); err != nil {
+			if err := os.MkdirAll(filepath.Join(dir, ".config", "workbench"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			manifest := cage.RequiredGuestManifest()
@@ -135,8 +135,8 @@ func TestGuestConnectionSnapshotDetectsInterruptedStart(t *testing.T) {
 			}
 			encoded, _ := json.Marshal(manifest)
 			files := map[string][]byte{
-				"browser-control.json":                 []byte(`{"token":"fixture"}`),
-				".config/claude-cage/browser-password": []byte("password"),
+				"browser-control.json":               []byte(`{"token":"fixture"}`),
+				".config/workbench/browser-password": []byte("password"),
 			}
 			if state != "missing" {
 				files["components.json"] = encoded
@@ -158,7 +158,7 @@ func TestGuestConnectionSnapshotDetectsInterruptedStart(t *testing.T) {
  return "$status"
 }
 `
-			cmd := exec.Command("bash", "-c", prelude+strings.ReplaceAll(guestConnectionSnapshot, "/etc/claude-cage", dir))
+			cmd := exec.Command("bash", "-c", prelude+strings.NewReplacer("/etc/workbench", dir, "/etc/claude-cage", filepath.Join(dir, "legacy-etc")).Replace(guestConnectionSnapshot))
 			cmd.Env = append(os.Environ(), "HOME="+dir, "MANIFEST_DIR="+dir, "STATE="+state)
 			out, err := cmd.CombinedOutput()
 			if err != nil {

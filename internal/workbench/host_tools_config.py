@@ -10,9 +10,17 @@ import tempfile
 from pathlib import Path
 
 
+def data_root(home):
+    # Environments whose components predate the current names keep the data
+    # under the former one until their next update moves it.
+    current = home / ".local/share/workbench"
+    former = home / ".local/share/cage"
+    return former if not os.path.lexists(current) and former.is_dir() else current
+
+
 def profile_files(home):
     files = [home / ".claude.json"]
-    accounts = home / ".local/share/cage/claude-accounts"
+    accounts = data_root(home) / "claude-accounts"
     files += [d / ".claude.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
     desktops = home / ".local/share/desktop-profiles"
     files += [d / ".claude.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
@@ -97,7 +105,7 @@ def relay_files(home, name):
 
 def settings_files(home):
     files = [home / ".claude" / "settings.json"]
-    accounts = home / ".local/share/cage/claude-accounts"
+    accounts = data_root(home) / "claude-accounts"
     files += [d / "settings.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
     desktops = home / ".local/share/desktop-profiles"
     files += [d / "settings.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]

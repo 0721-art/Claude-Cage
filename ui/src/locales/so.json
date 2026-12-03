@@ -3669,5 +3669,9 @@
   "允许一次": "Oggolow hal mar",
   "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow.",
+  "设备已改名": "Magaca qalabka waa la beddelay",
+  "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
+  "新名称": "magac cusub",
+  "知道了": "Waan fahmay"
 }
