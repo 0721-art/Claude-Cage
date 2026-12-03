@@ -291,7 +291,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 
 工具的名称、标题和说明，以及参数和结果的名称与说明，都会发送给模型，所以只描述工具做什么。其中出现本产品的名字，或者「虚拟机」「客机」「VM」「guest」之类描述运行环境的词，插件会被拒绝加载。只给页面的工具也一样检查。工具返回的结果和错误信息同样会交给模型，请遵守同样的要求。
 
-工具名不能与已有工具重复。`run_command`、`command_job`、`read_local_file`、`write_local_file`、`edit_local_file`、`list_local_dir` 和 `search_local_files` 由内置的主机模式插件（`commands`）使用。用户在插件页启用主机模式并确认后，Claude Code 的工具授权仅覆盖这七个内置工具。主机模式使用 `run_command` 执行普通命令和重试，保留用户手动打开 Desktop 终端面板的入口。关闭时撤回主机模式的授权，并移除为该模式添加的客户端规则。两个外部插件的工具重名时，按插件目录名排序在前的那个正常加载，另一个加载失败。
+工具名不能与已有工具重复。`run_command`、`command_job`、`read_local_file`、`write_local_file`、`edit_local_file`、`list_local_dir` 和 `search_local_files` 由内置的主机模式插件（`commands`）使用。用户在插件页启用主机模式并确认后，Cage 会记住对这七个内置工具的授权。Claude Code 仍按自己的权限设置确认调用。主机模式使用 `run_command` 执行普通命令和重试，保留用户手动打开 Desktop 终端面板的入口。关闭时撤回主机模式的授权，并移除为该模式添加的客户端规则。两个外部插件的工具重名时，按插件目录名排序在前的那个正常加载，另一个加载失败。
 
 ### 提示词与斜杠指令（MCP Prompts）
 

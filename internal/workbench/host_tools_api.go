@@ -510,7 +510,8 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Plugin != "" && body.Always != nil {
+	grantAfterStart := body.Plugin == hostCommandsPlugin && body.Always != nil && *body.Always
+	if body.Plugin != "" && body.Always != nil && !grantAfterStart {
 		if err := s.setHostPluginAlways(body.Plugin, body.Project, *body.Always); err != nil {
 			requestError(w, err)
 			return
@@ -556,25 +557,30 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		s.forgetPluginSettings(body.Remove)
 		s.bundledPlugins().markDismissed(body.Remove, true)
 	}
-	// Publish client permission changes in this request, even if the last
-	// periodic refresh just ran.
-	if body.Plugin == hostCommandsPlugin && body.Always != nil {
-		s.mu.Lock()
-		tools := s.hostTools
-		s.mu.Unlock()
-		if tools != nil {
-			tools.configured = time.Time{}
-		}
-	}
 	// New settings reach a program only when it starts again.
 	if body.Reload || body.Install != "" || body.RestoreDefault != "" || body.Plugin != "" && (body.On != nil || body.Settings != nil) {
 		s.closeHostTools()
 	}
+	var applyErr error
 	if ready || !s.hostToolsView().Enabled {
-		if err := s.ensureHostTools(); err != nil {
-			requestError(w, err)
-			return
+		applyErr = s.ensureHostTools()
+	}
+	if grantAfterStart {
+		if applyErr == nil {
+			applyErr = s.setHostPluginAlways(body.Plugin, body.Project, true)
 		}
+		if applyErr != nil && next != previous {
+			s.closeHostTools()
+			rollbackErr := writePrivate(filepath.Join(s.profile, "workbench.json"), previous)
+			s.mu.Lock()
+			s.preferences.HostTools, s.preferences.HostPluginsOff = previous.HostTools, previous.HostPluginsOff
+			s.mu.Unlock()
+			applyErr = errors.Join(applyErr, rollbackErr)
+		}
+	}
+	if applyErr != nil {
+		requestError(w, applyErr)
+		return
 	}
 	jsonReply(w, s.hostToolsView())
 }

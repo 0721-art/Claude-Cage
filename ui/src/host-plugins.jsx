@@ -728,7 +728,7 @@ function confirmHostMode(onConfirm) {
   return onConfirm({
     title: host ? translate("允许远程主机「{0}」使用主机模式？", host) : "在本机始终允许主机模式？",
     confirm: "始终允许",
-    body: translate("Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。确认一次即可，关闭主机模式可撤回授权。", host || translate("这台电脑")),
+    body: translate("Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。Cage 会记住你的授权，关闭主机模式即可撤回。Claude Code 仍按自己的权限设置确认调用。", host || translate("这台电脑")),
   });
 }
 

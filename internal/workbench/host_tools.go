@@ -155,7 +155,6 @@ func (s *Server) startHostTools(serving bool) error {
 	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask
 	approvals.uiAsk = s.uiApprovals.ask
-	approvals.onCommandsGranted = s.syncHostToolsConfigNow
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
 	// Preferences include the command every new terminal runs.
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true
@@ -697,26 +696,22 @@ func (s *Server) applyHostToolsConfig(ctx context.Context, guest Guest, token st
 		return writeHostToolsConfig(ctx, guest, "", "remove")
 	}
 	hostMode := !slices.Contains(hostPluginsOff(prefs), hostCommandsPlugin)
-	var allowed []string
-	if hostMode && s.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
-		allowed = hostbridge.CommandTools(true, true)
-	}
-	return writeHostToolsConfigMode(ctx, guest, token, "add", hostMode, allowed)
+	return writeHostToolsConfigMode(ctx, guest, token, "add", hostMode)
 }
 
 // writeHostToolsConfig adds the entry to, or removes it from, each Claude
 // Code profile and the desktop app in the environment. The token travels on SSH stdin, never argv.
 func writeHostToolsConfig(ctx context.Context, guest Guest, token, action string) error {
-	return writeHostToolsConfigMode(ctx, guest, token, action, false, nil)
+	return writeHostToolsConfigMode(ctx, guest, token, action, false)
 }
 
-func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action string, hostMode bool, allowed []string) error {
+func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action string, hostMode bool) error {
 	entry, err := json.Marshal(hostToolsEntry(token))
 	if err != nil {
 		return err
 	}
 	// Repeated every minute for profiles created meanwhile.
-	_, stderr, err := guest.QuickInput(ctx, "exec python3 - computer "+action, []byte(hostToolsConfigInputMode(entry, hostMode, allowed)), 64<<10)
+	_, stderr, err := guest.QuickInput(ctx, "exec python3 - computer "+action, []byte(hostToolsConfigInputMode(entry, hostMode)), 64<<10)
 	if err != nil && strings.TrimSpace(stderr) != "" {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
 	}
@@ -726,10 +721,10 @@ func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action st
 // hostToolsConfigInput is the script preceded by the values it reads back
 // from its own source, so the entry is never part of a command line.
 func hostToolsConfigInput(entry []byte) string {
-	return hostToolsConfigInputMode(entry, false, nil)
+	return hostToolsConfigInputMode(entry, false)
 }
 
-func hostToolsConfigInputMode(entry []byte, hostMode bool, allowed []string) string {
+func hostToolsConfigInputMode(entry []byte, hostMode bool) string {
 	// A JSON string of ASCII is also a Python string literal.
 	literal, _ := json.Marshal(string(entry))
 	relay, _ := json.Marshal(hostToolsRelayScript)
@@ -737,6 +732,5 @@ func hostToolsConfigInputMode(entry []byte, hostMode bool, allowed []string) str
 	if hostMode {
 		mode = "True"
 	}
-	tools, _ := json.Marshal(append([]string{}, allowed...))
-	return "ALLOWED_TOOLS = " + string(tools) + "\nENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nHOST_MODE = " + mode + "\n" + hostToolsConfigScript
+	return "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nHOST_MODE = " + mode + "\n" + hostToolsConfigScript
 }

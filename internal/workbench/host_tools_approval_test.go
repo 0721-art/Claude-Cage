@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -319,5 +320,25 @@ func TestConfirmedHostModeSwitchAndRevoke(t *testing.T) {
 	change(`{"enabled":false}`)
 	if builtin().Always {
 		t.Fatal("turning off the plugin service kept its host mode grant")
+	}
+}
+
+func TestFailedHostModeEnableRestoresPreferencesAndGrant(t *testing.T) {
+	s := testServer(t)
+	s.ready = true
+	s.preferences.HostTools = false
+	s.preferences.HostPluginsOff = hostCommandsPlugin
+	if err := os.Mkdir(filepath.Join(s.profile, "host-tools.token"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	s.setHostTools(response, trustedPluginRequest(s, "POST", "/api/host-tools", `{"enabled":true,"plugin":"commands","on":true,"always":true}`))
+	if response.Code == 200 || s.preferences.HostTools || s.preferences.HostPluginsOff != hostCommandsPlugin || s.hostGrantStore().allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions) {
+		t.Fatalf("failed switch left host mode enabled or authorized: %d", response.Code)
+	}
+	data, err := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
+	var prefs Preferences
+	if err != nil || json.Unmarshal(data, &prefs) != nil || prefs.HostTools || prefs.HostPluginsOff != hostCommandsPlugin {
+		t.Fatal("a restart would restore the failed switch", err)
 	}
 }

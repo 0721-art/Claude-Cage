@@ -80,7 +80,7 @@ def remove_server(path, name, ours):
     """Removes the entry written here from a client's configuration."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
         return False
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     if not isinstance(servers, dict) or name not in servers or not ours(servers[name]):
@@ -127,17 +127,21 @@ def update_rules(path, desired, records, state_path):
     except FileNotFoundError:
         data = {}
     except ValueError:
-        return  # Keep ownership and retry after the client has finished writing.
-    if not isinstance(data, dict):
+        if previous:
+            raise ValueError("Client settings are being written; retry permission cleanup") from None
         return
-    permissions = data.get("permissions", {})
+    permissions = data.get("permissions", {}) if isinstance(data, dict) else None
     if not isinstance(permissions, dict):
+        if previous:
+            raise ValueError("Cannot clean up invalid client permissions")
         return
     permissions = dict(permissions)
     owned = {}
     for kind in ("allow", "deny"):
         current = permissions.get(kind, [])
         if not isinstance(current, list):
+            if previous:
+                raise ValueError("Cannot clean up invalid client permission rules")
             return
         wanted = desired.get(kind, [])
         prior = previous.get(kind, [])
@@ -181,7 +185,7 @@ def configured_server(path, name, expected):
     return isinstance(servers, dict) and servers.get(name) == expected
 
 
-def sync_host_mode(home, name, entry, enabled, allowed_tools=(), desktop_entry=None):
+def sync_host_mode(home, name, entry, enabled, desktop_entry=None):
     state_path = host_mode_state_file(home)
     records = read_managed_rules(state_path)
     for profile in profile_files(home):
@@ -200,12 +204,11 @@ def sync_host_mode(home, name, entry, enabled, allowed_tools=(), desktop_entry=N
             if (desktop is None or not desktop.is_dir() or
                     configured_server(desktop / "claude_desktop_config.json", name, desktop_entry)):
                 desired["deny"].append("mcp__terminal__run_in_terminal")
-                desired["allow"] = [f"mcp__{name}__{tool}" for tool in allowed_tools]
         update_rules(settings, desired, records, state_path)
     save_managed_rules(state_path, {p: rules for p, rules in records.items() if Path(p).is_file()})
 
 
-def configure(home, name, entry, relay, host_mode=False, allowed_tools=()):
+def configure(home, name, entry, relay, host_mode=False):
     for file in profile_files(home):
         add_server(file, name, entry, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
     desktops = desktop_config_dirs(home)
@@ -216,7 +219,7 @@ def configure(home, name, entry, relay, host_mode=False, allowed_tools=()):
         write_private(endpoint, json.dumps({"url": entry["url"], "headers": entry.get("headers", {})}))
         for desktop in desktops:
             add_server(desktop / "claude_desktop_config.json", name, local, lambda current: isinstance(current, dict) and current.get("args") == local["args"])
-    sync_host_mode(home, name, entry, host_mode, allowed_tools, local)
+    sync_host_mode(home, name, entry, host_mode, local)
 
 
 def unconfigure(home, name, entry):
@@ -245,4 +248,4 @@ if __name__ == "__main__":
     if sys.argv[2] == "remove":
         unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY))  # noqa: F821
     else:
-        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, bool(globals().get("HOST_MODE", False)), globals().get("ALLOWED_TOOLS", ()))  # noqa: F821
+        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, bool(globals().get("HOST_MODE", False)))  # noqa: F821

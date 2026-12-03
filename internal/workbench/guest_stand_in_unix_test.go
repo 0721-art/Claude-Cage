@@ -15,8 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
 // localGuest stands in for the environment in tests of code that takes a
@@ -132,11 +130,7 @@ func TestHostModeSwitchPublishesClientPermissions(t *testing.T) {
 		return settings.Permissions
 	}
 	p := change(`{"enabled":true,"plugin":"commands","on":true,"always":true}`)
-	var want []string
-	for _, tool := range hostbridge.CommandTools(true, true) {
-		want = append(want, "mcp__computer__"+tool)
-	}
-	if !slices.Equal(p["allow"], want) || !slices.Contains(p["deny"], "mcp__terminal__run_in_terminal") {
+	if len(p["allow"]) != 0 || !slices.Contains(p["deny"], "mcp__terminal__run_in_terminal") {
 		t.Fatalf("client did not get the scope confirmed on the plugin page: %v", p)
 	}
 	p = change(`{"plugin":"commands","always":false}`)

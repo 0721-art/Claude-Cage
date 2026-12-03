@@ -169,13 +169,13 @@ class HostToolsConfigTests(unittest.TestCase):
         old = {"theme": "dark", "permissions": {"deny": ["Bash"], "ask": ["WebFetch"],
                                                 "allow": ["mcp__computer__read_local_file"]}}
         settings.write_text(json.dumps(old))
-        config.configure(self.home, "computer", ENTRY, "", True, ["run_command", "read_local_file"])
+        config.configure(self.home, "computer", ENTRY, "", True)
         permissions = json.loads(settings.read_text())["permissions"]
-        self.assertEqual(permissions["allow"], ["mcp__computer__read_local_file", "mcp__computer__run_command"])
+        self.assertEqual(permissions["allow"], old["permissions"]["allow"])
         self.assertEqual(permissions["deny"], ["Bash", "mcp__terminal__run_in_terminal"])
         self.assertEqual(permissions["ask"], ["WebFetch"])
         before = settings.stat().st_ino
-        config.configure(self.home, "computer", ENTRY, "", True, ["run_command", "read_local_file"])
+        config.configure(self.home, "computer", ENTRY, "", True)
         self.assertEqual(settings.stat().st_ino, before)
         # Asking again keeps ordinary commands on the same route until host mode is off.
         config.configure(self.home, "computer", ENTRY, "", True)
@@ -183,6 +183,18 @@ class HostToolsConfigTests(unittest.TestCase):
         self.assertIn("mcp__terminal__run_in_terminal", json.loads(settings.read_text())["permissions"]["deny"])
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertEqual(json.loads(settings.read_text()), old)
+
+    def test_retry_removal_while_client_is_rewriting(self):
+        config.configure(self.home, "computer", ENTRY, "", True)
+        settings = self.home / ".claude/settings.json"
+        original = settings.read_text()
+        settings.write_text("{")
+        with self.assertRaises(ValueError):
+            config.unconfigure(self.home, "computer", ENTRY)
+        self.assertTrue(config.host_mode_state_file(self.home).exists())
+        settings.write_text(original)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(json.loads(settings.read_text()), {})
 
     def test_upgraded_account_profiles_and_conflicting_desktop_endpoint(self):
         profile = self.home / ".local/share/desktop-profiles/first"
@@ -197,14 +209,13 @@ class HostToolsConfigTests(unittest.TestCase):
         own = {"command": "my-private-server"}
         desktop = data / "claude_desktop_config.json"
         desktop.write_text(json.dumps({"mcpServers": {"computer": own}}))
-        config.configure(self.home, "computer", ENTRY, "", True, ["run_command"])
+        config.configure(self.home, "computer", ENTRY, "", True)
         self.assertNotIn("allow", json.loads(settings.read_text())["permissions"])
         self.assertEqual(json.loads(desktop.read_text())["mcpServers"]["computer"], own)
         account = self.home / ".local/share/cage/claude-accounts/new/config"
         account.mkdir(parents=True)
-        config.configure(self.home, "computer", ENTRY, "", True, ["run_command"])
-        self.assertEqual(json.loads((account / "settings.json").read_text())["permissions"]["allow"],
-                         ["mcp__computer__run_command"])
+        config.configure(self.home, "computer", ENTRY, "", True)
+        self.assertNotIn("allow", json.loads((account / "settings.json").read_text())["permissions"])
         config.unconfigure(self.home, "computer", ENTRY)
         self.assertEqual(json.loads(settings.read_text()), {})
         self.assertEqual(json.loads((account / "settings.json").read_text()), {})
