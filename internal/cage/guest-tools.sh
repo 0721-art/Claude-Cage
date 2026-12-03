@@ -169,6 +169,19 @@ cage_configure_claude_npm_prefix() {
 
 cage_install_tool() (
   set -euo pipefail
+  if [ "$1" = claude ]; then
+    mkdir -p -m 700 "$HOME/.cache/cage/claude-install"
+    exec 8<"$HOME/.cache/cage/claude-install"
+    flock 8
+    # Keep the lock in this supervisor. Neither npm nor its descendants may
+    # retain it after the synchronous install step finishes.
+    (exec 8<&-; cage_install_tool_package "$@")
+  else
+    cage_install_tool_package "$@"
+  fi
+)
+
+cage_install_tool_package() {
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
   case "$arch" in arm64|amd64) ;; *) echo 'Cage tool packages support arm64 and amd64.' >&2; exit 1 ;; esac
@@ -243,4 +256,4 @@ cage_install_tool() (
   cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
   if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then printf 'Installing %s...\n' "$tool"; fi
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$cache/$artifact" </dev/null
-)
+}

@@ -67,6 +67,10 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
+class ClaudeCLIInstalling(ValueError):
+    pass
+
+
 def profile(account_id):
     if account_id != DEFAULT and not re.fullmatch("[0-9a-f]{24}", account_id):
         raise ValueError("invalid account ID")
@@ -2679,6 +2683,8 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
             raise ValueError("not the default subscription configuration")
     binary = os.environ.get("CAGE_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
     if not binary:
+        if _runtime["claude_installing"]():
+            raise ClaudeCLIInstalling("Claude is being installed")
         raise ClaudeCLINotInstalled("Claude is not installed")
     if mode == "archive-login":
         # Only authentication follows a user who signs into a different account.
@@ -2851,6 +2857,8 @@ def entrypoint(args):
         print("读取 Claude 订阅状态超时，请稍后重试；现有登录信息已保留。", file=sys.stderr)
     except SubscriptionStatusError:
         print("无法读取 Claude 订阅状态，请确认官方 CLI 可正常运行后重试；现有登录信息已保留。", file=sys.stderr)
+    except ClaudeCLIInstalling:
+        print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
         print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
