@@ -8,7 +8,7 @@ export function displayGeometry({ width, height }, { desktop = false, zoom = 1, 
   if (width < (desktop ? 320 : 160) || height < 240) return null;
   const follow = pixelRatio > 0;
   const automatic = desktop && zoom === "auto" && !follow;
-  const zoomFactor = Number.isFinite(zoom) && zoom > 0 ? zoom * (follow ? hostScale : 1) : 1;
+  const zoomFactor = (Number.isFinite(zoom) && zoom > 0 ? zoom : 1) * (follow ? hostScale : 1);
   let scale = !follow && desktop && Number.isFinite(density) && density >= 1 && density <= 8
     ? density : density === 1.5 ? 1.5 : 2;
   let ratio = scale / zoomFactor;

@@ -37,6 +37,9 @@ test("a guest that follows its viewer renders one pixel per screen pixel", () =>
   assert.deepEqual(displayGeometry({ width: 5000, height: 3000 }, { desktop: true, pixelRatio: 2 }), { width: 8192, height: 4915, scale: 1.640625 });
   // Without a ratio the guest keeps its fixed density and receives none.
   assert.deepEqual(displayGeometry(size, { desktop: true, pixelRatio: undefined }), { width: 2000, height: 1400 });
+  // An invalid zoom still keeps the host scale compensation on Linux.
+  assert.deepEqual(displayGeometry(size, { desktop: true, pixelRatio: 2, hostScale: 2, zoom: 0 }), { width: 2000, height: 1400, scale: 4 });
+  assert.deepEqual(displayGeometry(size, { desktop: true, pixelRatio: 2, hostScale: 2, zoom: NaN }), { width: 2000, height: 1400, scale: 4 });
 });
 
 test("pixel ratio changes are reported until watching stops", () => {
