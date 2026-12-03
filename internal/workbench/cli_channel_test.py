@@ -879,12 +879,35 @@ class ChannelTests(unittest.TestCase):
                 self.assertEqual([row["prompt"] for row in channel.view(root / relative, self.session)["turns"]],
                                  ["first prompt", "old terminal appended this"])
 
+        subpath = name.parent / self.session / "subagents"
+        children = config / subpath
+        children.mkdir(parents=True)
+        stored = recovery / "cage" / relative / subpath
+        stored.mkdir(parents=True)
+        for filename in ("agent-linked.jsonl", "agent-hardlinked.jsonl", "agent-conflict.jsonl"):
+            (stored / filename).write_text(filename)
+        (children / "agent-linked.jsonl").symlink_to(stored / "agent-linked.jsonl")
+        os.link(stored / "agent-hardlinked.jsonl", children / "agent-hardlinked.jsonl")
+        (children / "agent-conflict.jsonl").write_text("different current data")
+        (children / "agent-foreign.jsonl").symlink_to(stored / "agent-conflict.jsonl")
+
+        purge = {"cli_id": self.session, "config": str(config), "workspace": self.project, "expect_history": True}
+        unlink = Path.unlink
+        def interrupted(path, *args, **kwargs):
+            if path == normal.parent.resolve() / normal.name:
+                raise OSError("interrupted before removing alias")
+            return unlink(path, *args, **kwargs)
         with patch.object(channel, "active_session", return_value=False):
-            result = channel.purge_session({"cli_id": self.session, "config": str(config),
-                                            "workspace": self.project, "expect_history": True})
-        self.assertEqual(result, {"ok": True})
+            with patch.object(Path, "unlink", interrupted), self.assertRaisesRegex(OSError, "interrupted"):
+                channel.purge_session(purge)
+            self.assertFalse(backing.exists())
+            self.assertTrue(normal.is_symlink())
+            self.assertEqual(channel.purge_session(purge), {"ok": True})
+            self.assertEqual(channel.purge_session(purge), {"ok": True})
         self.assertFalse(os.path.lexists(normal))
-        self.assertTrue(backing.is_file())
+        self.assertFalse((stored / "agent-linked.jsonl").exists())
+        self.assertFalse((stored / "agent-hardlinked.jsonl").exists())
+        self.assertEqual((stored / "agent-conflict.jsonl").read_text(), "agent-conflict.jsonl")
 
     def test_history_pairs_tool_only_rows_and_keeps_task_notice(self):
         self.history(self.session, self.project, [

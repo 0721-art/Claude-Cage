@@ -31,7 +31,7 @@ _remote_windows = os.name == "nt" and _context.get("CAGE_REMOTE_APP_CONTAINER") 
 PRIVATE_MODE = 0o777 if _remote_windows else 0o700
 
 
-def recovered_transcript(home, path):
+def recovered_transcript(home, path, *, hardlink_folder=None):
     """Resolve only a relocation link for the same account and transcript."""
     if os.name != "posix":
         return None
@@ -44,7 +44,7 @@ def recovered_transcript(home, path):
                 or parts[2:4] != ("config", "projects") or path.suffix != ".jsonl"
                 or (len(parts) == 8 and parts[-2] != "subagents")):
             return None
-        target = path.readlink()
+        target = path.readlink() if hardlink_folder is None else hardlink_folder / "cage" / relative
         archived = target.relative_to(share).parts
         if not archived or archived[1:] != ("cage", *parts):
             return None
@@ -55,7 +55,8 @@ def recovered_transcript(home, path):
             return None
         info = target.lstat()
         if stat.S_ISREG(info.st_mode) and info.st_uid == folder.st_uid and target.resolve(strict=True) == target:
-            return target
+            if hardlink_folder is None or os.path.samestat(info, path.lstat()):
+                return target
     except (OSError, RuntimeError, ValueError):
         pass
     return None

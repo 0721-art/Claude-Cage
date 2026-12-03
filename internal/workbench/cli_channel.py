@@ -1014,6 +1014,29 @@ def cancel_account_switch(request):
     return {"ok": True}
 
 
+def remove_recovered_original(path):
+    if os.name != "posix":
+        return
+    info = path.lstat()
+    if not path.is_symlink() and info.st_nlink == 1:
+        return
+    resolve = client_runtime().get("recovered_transcript")
+    if not resolve:
+        return
+    home = Path.home()
+    if path.is_symlink():
+        source = resolve(home, path)
+        if source:
+            source.unlink()
+    else:
+        # Same-volume recovery publishes a hard link instead. Remove only the
+        # exact recovery name referring to this inode, never a conflict copy.
+        for folder in (home / ".local/share").resolve().glob("workbench.recovered-*"):
+            source = resolve(home, path, hardlink_folder=folder)
+            if source:
+                source.unlink()
+
+
 def purge_session(request):
     session_id = identifier(request["cli_id"])
     config = Path(request["config"]) if request.get("config") else config_directory(request.get("account") or "default")
@@ -1024,27 +1047,44 @@ def purge_session(request):
     projects = config / "projects"
     if projects.is_symlink():
         raise ValueError("会话目录是符号链接，请检查主机配置")
-    paths = list(projects.glob("*/" + session_id + ".jsonl"))
+    key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()
+    receipt = ROOT.parent / "cli-deleted" / (key + ".json")
+    pending = read_json(receipt, {})
+    verified_links = dict(pending.get("links", {}))
+    # Include dangling aliases so an interrupted purge can finish its receipt.
+    paths = [path for folder in projects.glob("*")
+             if os.path.lexists(path := folder / (session_id + ".jsonl"))]
     for path in paths:
         source = transcript_file(path)
-        if source is None or path.parent.is_symlink():
+        if path.parent.is_symlink():
+            raise ValueError("会话历史路径已变化，请检查主机配置")
+        if source is None:
+            # An interrupted purge may have removed the verified backing file
+            # immediately before unlinking this alias. Only finish that alias.
+            if path.is_symlink() and not path.exists() and verified_links.get(str(path)) == str(path.readlink()):
+                continue
             raise ValueError("会话历史路径已变化，请检查主机配置")
         directory, _ = history_summary(source)
         if not workspace_within(directory, workspace):
             raise ValueError("会话历史与已授权项目不一致")
-    key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()
-    receipt = ROOT.parent / "cli-deleted" / (key + ".json")
+        if path.is_symlink():
+            verified_links[str(path)] = str(path.readlink())
     if not paths and request.get("expect_history") and not receipt.exists():
         raise ValueError("当前账号配置中未找到原始会话，请核对主机配置后重试")
     # The SDK's delete_session removes the transcript and its sibling session
     # directory. Keep a content-free receipt so a lost response can be retried.
-    save(receipt, {"cli_id": session_id, "config": str(config), "complete": False})
+    save(receipt, {"cli_id": session_id, "config": str(config), "complete": False, "links": verified_links})
     for path in paths:
         related = path.parent / session_id
         if related.is_symlink():
             related.unlink()
         elif related.exists():
+            children = related / "subagents"
+            if children.is_dir() and not children.is_symlink():
+                for child in children.glob("*.jsonl"):
+                    remove_recovered_original(child)
             shutil.rmtree(related)
+        remove_recovered_original(path)
         path.unlink(missing_ok=True)
     for path in ROOT.glob("*/state.json"):
         state = read_json(path, {})
