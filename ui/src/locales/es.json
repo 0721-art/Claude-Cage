@@ -3676,5 +3676,9 @@
   "紫色": "Morado",
   "代码": "Código",
   "文档": "Documentos",
-  "实验": "Experimento"
+  "实验": "Experimento",
+  "设备已改名": "Dispositivo renombrado",
+  "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
+  "新名称": "nuevo nombre",
+  "知道了": "Entendido"
 }
