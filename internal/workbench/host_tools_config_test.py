@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -217,6 +218,137 @@ class HostToolsConfigTests(unittest.TestCase):
             {"permissions": {"deny": ["Bash"]}},
         )
         self.assertFalse((self.home / ".config/mcp-relay").exists())
+
+    def write_settings(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+
+    def deny(self, path):
+        return json.loads(path.read_text()).get("permissions", {}).get("deny")
+
+    def state(self):
+        path = self.home / ".config/mcp-relay/host-mode.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def test_keep_guest_bash_round_trips_without_touching_the_users_rules(self):
+        default_settings = self.home / ".claude/settings.json"
+        self.write_settings(default_settings, {"permissions": {"deny": ["WebFetch", "Bash(rm:*)"]}})
+        work = self.home / ".local/share/cage/claude-accounts/work/config/settings.json"
+        # Present before host mode was ever turned on.
+        self.write_settings(work, {"permissions": {"deny": ["Bash"]}})
+        home_account = self.home / ".local/share/cage/claude-accounts/home/config/settings.json"
+        self.write_settings(home_account, {"model": "x"})
+
+        for _ in range(2):
+            config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+            self.assertEqual(self.deny(default_settings), ["WebFetch", "Bash(rm:*)", "Bash"])
+            self.assertEqual(self.deny(home_account), ["Bash"])
+            self.assertEqual(self.deny(work), ["Bash"])
+            self.assertEqual(self.state()["managed"], sorted([str(default_settings), str(home_account)]))
+
+            config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+            self.assertEqual(self.deny(default_settings), ["WebFetch", "Bash(rm:*)"])
+            self.assertEqual(json.loads(home_account.read_text()), {"model": "x"})
+            self.assertEqual(self.deny(work), ["Bash"])
+            self.assertIsNone(self.state())
+            # Repeated refreshes with the switch on change nothing.
+            config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+            self.assertEqual(self.deny(default_settings), ["WebFetch", "Bash(rm:*)"])
+            self.assertEqual(self.deny(work), ["Bash"])
+
+    def test_a_bash_deny_the_user_adds_later_is_kept(self):
+        default_settings = self.home / ".claude/settings.json"
+        work = self.home / ".local/share/cage/claude-accounts/work/config/settings.json"
+        self.write_settings(work, {})
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertIsNone(self.deny(work))
+        # The user then denies Bash in one account themselves.
+        self.write_settings(work, {"permissions": {"deny": ["Bash"]}})
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        self.assertEqual(self.state()["managed"], [str(default_settings)])
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(self.deny(work), ["Bash"])
+        self.assertIsNone(self.deny(default_settings))
+        # Turning the commands plugin off, or removing the tools, keeps it too.
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=False)
+        self.assertEqual(self.deny(work), ["Bash"])
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        config.unconfigure(self.home, "computer", ENTRY)
+        self.assertEqual(self.deny(work), ["Bash"])
+        self.assertIsNone(self.deny(default_settings))
+
+    def test_rules_the_user_adds_beside_ours_survive_its_removal(self):
+        default_settings = self.home / ".claude/settings.json"
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        data = json.loads(default_settings.read_text())
+        data["permissions"]["deny"] = ["Read(./.env)", "Bash", "Bash(curl:*)"]
+        data["permissions"]["allow"] = ["Bash(ls:*)"]
+        default_settings.write_text(json.dumps(data))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(
+            json.loads(default_settings.read_text()),
+            {"permissions": {"deny": ["Read(./.env)", "Bash(curl:*)"], "allow": ["Bash(ls:*)"]}},
+        )
+
+    def test_record_from_an_older_version_is_honoured_and_upgraded(self):
+        default_settings = self.home / ".claude/settings.json"
+        work = self.home / ".local/share/cage/claude-accounts/work/config/settings.json"
+        self.write_settings(default_settings, {"permissions": {"deny": ["WebFetch", "Bash"]}})
+        self.write_settings(work, {"permissions": {"deny": ["Bash"]}})
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        state.parent.mkdir(parents=True)
+        # As written by earlier versions: no version, only the default profile.
+        state.write_text(json.dumps({"managed": [str(default_settings)]}))
+
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        self.assertEqual(self.state(), {"version": 2, "managed": [str(default_settings)]})
+        self.assertEqual(self.deny(default_settings), ["WebFetch", "Bash"])
+
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(self.deny(default_settings), ["WebFetch"])
+        self.assertEqual(self.deny(work), ["Bash"])
+
+    def test_older_record_alone_is_enough_to_take_back_the_rule(self):
+        default_settings = self.home / ".claude/settings.json"
+        self.write_settings(default_settings, {"permissions": {"deny": ["Bash"]}})
+        state = self.home / ".config/mcp-relay/host-mode.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"managed": [str(default_settings), 7, ""]}))
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(json.loads(default_settings.read_text()), {})
+        self.assertFalse(state.exists())
+
+    def test_a_file_unreadable_for_now_stays_on_record(self):
+        default_settings = self.home / ".claude/settings.json"
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        text = default_settings.read_text()
+        default_settings.write_text("{half")
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(default_settings.read_text(), "{half")
+        self.assertEqual(self.state()["managed"], [str(default_settings)])
+        default_settings.write_text(text)
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True, keep_guest_bash=True)
+        self.assertEqual(json.loads(default_settings.read_text()), {})
+        self.assertIsNone(self.state())
+
+    def test_a_removed_profile_is_dropped_from_the_record(self):
+        default_settings = self.home / ".claude/settings.json"
+        work = self.home / ".local/share/cage/claude-accounts/work/config/settings.json"
+        self.write_settings(work, {})
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        self.assertEqual(self.state()["managed"], sorted([str(default_settings), str(work)]))
+        shutil.rmtree(work.parent.parent)
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=True)
+        self.assertEqual(self.state()["managed"], [str(default_settings)])
+
+    def test_keep_guest_bash_without_host_mode_changes_nothing(self):
+        work = self.home / ".local/share/cage/claude-accounts/work/config/settings.json"
+        self.write_settings(work, {"permissions": {"deny": ["Bash"]}})
+        config.configure(self.home, "computer", ENTRY, "# relay\n", host_mode=False, keep_guest_bash=True)
+        self.assertEqual(self.deny(work), ["Bash"])
+        self.assertFalse((self.home / ".claude/settings.json").exists())
 
 
 if __name__ == "__main__":

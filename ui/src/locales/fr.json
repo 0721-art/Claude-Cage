@@ -3676,5 +3676,8 @@
   "紫色": "Violet",
   "代码": "Code",
   "文档": "Documents",
-  "实验": "Expérience"
+  "实验": "Expérience",
+  "同时保留客机 Bash": "Conserver aussi Bash de l’invité",
+  "开启后，已授权的主机命令工具（Windows 上为 PowerShell）仍可使用，Claude 也可以在 Cage 环境内使用 Bash；关闭后恢复为仅在主机运行命令。": "Une fois activé, les outils de commande de l’hôte autorisés (PowerShell sous Windows) restent disponibles et Claude peut aussi utiliser Bash dans l’environnement Cage ; une fois désactivé, les commandes s’exécutent de nouveau uniquement sur l’hôte.",
+  "保存后主机模式会重新启动，并同步到环境中的所有 Claude 账户。主机命令仍按「授权」中的设置询问或放行；你自己设置的 Bash 禁用规则不会被改动。": "Après l’enregistrement, le mode hôte redémarre et se synchronise avec tous les comptes Claude de l’environnement. Les commandes de l’hôte restent soumises aux réglages « Autorisation » ; vos propres règles interdisant Bash ne sont pas modifiées."
 }

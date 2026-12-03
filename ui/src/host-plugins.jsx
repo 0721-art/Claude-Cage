@@ -798,6 +798,18 @@ function Grants({ model, plugin, onConfirm }) {
   );
 }
 
+// builtInSetting gives the translated title and text of a built-in plugin's
+// setting; the app sends them in Chinese only, for older windows.
+export function builtInSetting(plugin, item) {
+  if (plugin?.built_in && plugin.name === "commands" && item.id === "keep_guest_bash") {
+    return {
+      title: translate("同时保留客机 Bash"),
+      description: translate("开启后，已授权的主机命令工具（Windows 上为 PowerShell）仍可使用，Claude 也可以在 Cage 环境内使用 Bash；关闭后恢复为仅在主机运行命令。"),
+    };
+  }
+  return { title: item.title, description: item.description };
+}
+
 // PluginSettings is the form for the values a plugin asks the user for. The
 // app never sends a secret back: one that is set shows as such and can only
 // be replaced or cleared.
@@ -846,15 +858,18 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (
     <form className="plugin-config-form" hidden={hidden} onSubmit={save} aria-label={tr("设置")}>
-      <p className="plugin-page-lead">{guest
+      <p className="plugin-page-lead">{plugin.built_in
+        ? tr("保存后主机模式会重新启动，并同步到环境中的所有 Claude 账户。主机命令仍按「授权」中的设置询问或放行；你自己设置的 Bash 禁用规则不会被改动。")
+        : guest
         ? tr("这些值以环境变量交给插件在 Cage 环境中的程序，保存后插件会重新启动。密钥用你的 Cage 账户加密保存，之后不再显示；交给环境内的插件前需要你确认风险。")
         : tr("这些值以环境变量交给插件在这台电脑上的程序，保存后插件会重新启动。密钥用你的 Cage 账户加密保存，之后不再显示；Cage 锁定时，用到密钥的插件会停止，解锁后自动恢复。")}</p>
       {settings.map(item => {
         const id = `plugin-setting-${plugin.name}-${item.id}`, clearing = cleared.includes(item.id);
         const value = values[item.id] || "";
+        const text = builtInSetting(plugin, item);
         return <div key={item.id} className="plugin-setting">
-          <label htmlFor={id}><strong>{item.title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
-          {item.description && <p>{item.description}</p>}
+          <label htmlFor={id}><strong>{text.title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
+          {text.description && <p>{text.description}</p>}
           {item.type === "secret" ? <div className="plugin-setting-row">
             <input id={id} type="password" autoComplete="new-password" spellCheck={false} maxLength={8192} disabled={Boolean(busy)}
               value={secrets[item.id] || ""} placeholder={item.set && !clearing ? tr("已设置，留空保持不变") : tr("未设置")}
@@ -867,7 +882,7 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
               onChange={event => set(item.id, event.target.checked ? "true" : "false")} />
             <span aria-hidden="true" />
           </span>
-          : item.type === "choice" ? <InlineSelect id={id} aria-label={item.title} disabled={Boolean(busy)} value={value || item.default || ""} onValueChange={next => set(item.id, next)}>
+          : item.type === "choice" ? <InlineSelect id={id} aria-label={text.title} disabled={Boolean(busy)} value={value || item.default || ""} onValueChange={next => set(item.id, next)}>
             {!item.default && <option value="">{tr("未选择")}</option>}
             {(item.choices || []).map(choice => <option key={choice} value={choice}>{choice}</option>)}
           </InlineSelect>

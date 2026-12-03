@@ -3676,5 +3676,8 @@
   "紫色": "Buluug-guduud",
   "代码": "Koodh",
   "文档": "Dukumentiyo",
-  "实验": "Tijaabo"
+  "实验": "Tijaabo",
+  "同时保留客机 Bash": "Sidoo kale hay Bash-ka martida",
+  "开启后，已授权的主机命令工具（Windows 上为 PowerShell）仍可使用，Claude 也可以在 Cage 环境内使用 Bash；关闭后恢复为仅在主机运行命令。": "Marka la shido, qalabka amarrada martigeliyaha ee la oggolaaday (PowerShell-ka Windows) weli waa la isticmaali karaa, Claude-na wuxuu sidoo kale isticmaali karaa Bash gudaha deegaanka Cage; marka la damiyo, amarrada waxay mar kale ku shaqeeyaan martigeliyaha oo keliya.",
+  "保存后主机模式会重新启动，并同步到环境中的所有 Claude 账户。主机命令仍按「授权」中的设置询问或放行；你自己设置的 Bash 禁用规则不会被改动。": "Kaydinta kadib, habka martigeliyaha ayaa dib u bilaabanaya waxaana lala jaanqaadayaa dhammaan akoonnada Claude ee deegaanka. Amarrada martigeliyaha weli waxay raacaan dejinta «Oggolaansho» si loo weydiiyo ama loo oggolaado; xeerarka aad adigu dejisay ee xannibaya Bash lama beddelo."
 }

@@ -230,6 +230,7 @@ func (s *Server) hostToolsView() hostToolsView {
 		Permissions:    hostCommandsPermissions,
 		Tools:          hostbridge.CommandToolInfos(true, true),
 		Prompts:        (hostbridge.Command{AllowAnyDir: true}).PromptList(),
+		Settings:       pluginSettingsView(hostCommandsManifest(), settings[hostCommandsPlugin]),
 	}}
 	entries, _ := os.ReadDir(view.Directory)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })

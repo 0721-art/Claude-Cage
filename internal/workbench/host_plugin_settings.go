@@ -138,6 +138,53 @@ func (a *localAccount) withPluginSecrets(mutate bool, fn func(map[string]map[str
 	return nil
 }
 
+// hostCommandsKeepGuestBash is the built-in commands plugin's setting that
+// keeps Claude Code's own Bash tool inside the environment while host mode is
+// on. Off by default: host mode then denies that Bash so shell work goes to
+// the authorized host command tools.
+const hostCommandsKeepGuestBash = "keep_guest_bash"
+
+// hostCommandsManifest describes the built-in commands plugin for its
+// settings, kept in the same file as other plugins' settings. Its titles are
+// translated by the plugin page, which knows the setting by its id.
+func hostCommandsManifest() hostbridge.Manifest {
+	return hostbridge.Manifest{Name: hostCommandsPlugin, Kind: hostbridge.KindHost, Permissions: hostCommandsPermissions,
+		Contributes: &hostbridge.Contributes{Settings: []hostbridge.Setting{{
+			ID:          hostCommandsKeepGuestBash,
+			Title:       "同时保留客机 Bash",
+			Description: "开启后，已授权的主机命令工具（Windows 上为 PowerShell）仍可使用，Claude 也可以在 Cage 环境内使用 Bash；关闭后恢复为仅在主机运行命令。",
+			Type:        hostbridge.SettingBoolean,
+			Env:         "CAGE_KEEP_GUEST_BASH",
+			Default:     "false",
+		}}}}
+}
+
+// pluginSettingsManifest is the manifest whose settings a plugin of this name
+// takes: the built-in one's, or the installed plugin's.
+func (s *Server) pluginSettingsManifest(name string) (hostbridge.Manifest, error) {
+	if name == hostCommandsPlugin {
+		return hostCommandsManifest(), nil
+	}
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return hostbridge.Manifest{}, errors.New("插件名称无效")
+	}
+	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
+	if err != nil || manifest.Name != name {
+		return hostbridge.Manifest{}, errors.New("没有找到这个插件")
+	}
+	return manifest, nil
+}
+
+// hostKeepGuestBash reports whether the user chose to keep the environment's
+// Bash beside the host command tools.
+func (s *Server) hostKeepGuestBash() bool {
+	manifest := hostCommandsManifest()
+	s.pluginSettingsMu.Lock()
+	record := s.readPluginSettings()[hostCommandsPlugin]
+	s.pluginSettingsMu.Unlock()
+	return pluginSettingValue(manifest.Contributes.Settings[0], record) == "true"
+}
+
 func pluginSettingsOf(manifest hostbridge.Manifest) []hostbridge.Setting {
 	if manifest.Contributes == nil {
 		return nil
@@ -275,12 +322,9 @@ func pluginSettingsMissingMessage(titles []string) string {
 // never shown to be edited. Giving a plugin inside the environment a secret
 // needs confirmGuest: the secret then leaves this computer.
 func (s *Server) savePluginSettings(name string, values map[string]*string, confirmGuest bool) error {
-	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-		return errors.New("插件名称无效")
-	}
-	manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), name))
-	if err != nil || manifest.Name != name {
-		return errors.New("没有找到这个插件")
+	manifest, err := s.pluginSettingsManifest(name)
+	if err != nil {
+		return err
 	}
 	settings := pluginSettingsOf(manifest)
 	if len(settings) == 0 {

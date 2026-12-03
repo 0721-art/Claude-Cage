@@ -108,6 +108,11 @@ def host_mode_state_file(home):
     return home / ".config/mcp-relay/host-mode.json"
 
 
+# The record of which settings files hold a Bash deny rule written here. Older
+# versions wrote {"managed": [...]} without a version; it reads the same.
+HOST_MODE_STATE_VERSION = 2
+
+
 def read_managed_bash_paths(state_path):
     try:
         data = json.loads(state_path.read_text(encoding="utf-8"))
@@ -116,6 +121,22 @@ def read_managed_bash_paths(state_path):
     if not isinstance(data, dict) or not isinstance(data.get("managed"), list):
         return []
     return [p for p in data["managed"] if isinstance(p, str) and p]
+
+
+def write_managed_bash_paths(state_path, managed):
+    """Keeps the record, or removes it once nothing is recorded."""
+    if managed:
+        data = {"version": HOST_MODE_STATE_VERSION, "managed": sorted(managed)}
+        write_private(state_path, json.dumps(data, indent=2), 0o600)
+        return
+    try:
+        state_path.unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        state_path.parent.rmdir()
+    except OSError:
+        pass
 
 
 def add_bash_deny(path, already_managed):
@@ -153,20 +174,32 @@ def add_bash_deny(path, already_managed):
 
 
 def remove_bash_deny(path):
-    """Removes 'Bash' from permissions.deny for a file previously updated by us."""
+    """Removes the 'Bash' rule written here from permissions.deny.
+
+    Only the one rule this script appended is taken out; any other rule the
+    user keeps, including a second plain 'Bash', stays. Returns False when the
+    file could not be read right now, so the caller keeps it on record and
+    tries again later; True once nothing of ours is left in it.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
+        return True
+    except ValueError:
+        # The client may be part-way through rewriting it.
+        return False
+    except OSError:
         return False
     if not isinstance(data, dict):
-        return False
+        return True
     perms = data.get("permissions")
     if not isinstance(perms, dict):
-        return False
+        return True
     deny = perms.get("deny")
     if not isinstance(deny, list) or "Bash" not in deny:
-        return False
-    new_deny = [item for item in deny if item != "Bash"]
+        return True
+    last = len(deny) - 1 - deny[::-1].index("Bash")
+    new_deny = deny[:last] + deny[last + 1:]
     perms = dict(perms)
     if new_deny:
         perms["deny"] = new_deny
@@ -177,39 +210,47 @@ def remove_bash_deny(path):
         data["permissions"] = perms
     else:
         data.pop("permissions", None)
-    mode = path.stat().st_mode & 0o777
-    return write_private(path, json.dumps(data, indent=2), mode)
+    try:
+        mode = path.stat().st_mode & 0o777
+        write_private(path, json.dumps(data, indent=2), mode)
+    except OSError:
+        return False
+    return True
 
 
 def sync_host_mode(home, enabled):
+    """Adds, or takes back, the Bash deny rule host mode needs.
+
+    enabled is True while host mode routes shell work to the host and the user
+    has not chosen to keep the environment's Bash. Only rules recorded as
+    written here are ever taken back: a Bash deny the user had before, or adds
+    later to a file where none of ours is, is left as it is.
+    """
     state_path = host_mode_state_file(home)
     previous = set(read_managed_bash_paths(state_path))
     if enabled:
-        managed = set(previous)
+        managed = set()
+        current = {str(path) for path in settings_files(home)}
         for path in settings_files(home):
             key = str(path)
             owned, _ = add_bash_deny(path, key in previous)
             if owned:
                 managed.add(key)
-        if managed:
-            write_private(state_path, json.dumps({"managed": sorted(managed)}, indent=2), 0o600)
+        # A recorded file of a profile no longer found keeps its record while
+        # it exists, so the rule can still be taken back.
+        managed |= {raw for raw in previous - current if Path(raw).exists()}
+        # Unchanged records are not rewritten; an older record gains a version.
+        write_managed_bash_paths(state_path, managed)
         return
-    for raw in sorted(previous):
-        remove_bash_deny(Path(raw))
-    try:
-        state_path.unlink()
-    except FileNotFoundError:
-        pass
-    try:
-        state_path.parent.rmdir()
-    except OSError:
-        pass
+    # Files that could not be read now stay on record for the next run.
+    remaining = {raw for raw in previous if not remove_bash_deny(Path(raw))}
+    write_managed_bash_paths(state_path, remaining)
 
 
-def configure(home, name, entry, relay, host_mode=False):
+def configure(home, name, entry, relay, host_mode=False, keep_guest_bash=False):
     for file in profile_files(home):
         add_server(file, name, entry, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
-    sync_host_mode(home, host_mode)
+    sync_host_mode(home, host_mode and not keep_guest_bash)
     desktops = desktop_config_dirs(home)
     if not desktops:
         return
@@ -247,4 +288,5 @@ if __name__ == "__main__":
     if sys.argv[2] == "remove":
         unconfigure(Path.home(), sys.argv[1], json.loads(ENTRY))  # noqa: F821
     else:
-        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, bool(globals().get("HOST_MODE", False)))  # noqa: F821
+        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY,  # noqa: F821
+                  bool(globals().get("HOST_MODE", False)), bool(globals().get("KEEP_GUEST_BASH", False)))

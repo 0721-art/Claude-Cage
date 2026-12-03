@@ -3676,5 +3676,8 @@
   "紫色": "Morado",
   "代码": "Código",
   "文档": "Documentos",
-  "实验": "Experimento"
+  "实验": "Experimento",
+  "同时保留客机 Bash": "Mantener también Bash del invitado",
+  "开启后，已授权的主机命令工具（Windows 上为 PowerShell）仍可使用，Claude 也可以在 Cage 环境内使用 Bash；关闭后恢复为仅在主机运行命令。": "Al activarlo, las herramientas de comandos del anfitrión autorizadas (PowerShell en Windows) siguen disponibles y Claude también puede usar Bash dentro del entorno de Cage; al desactivarlo, los comandos vuelven a ejecutarse solo en el anfitrión.",
+  "保存后主机模式会重新启动，并同步到环境中的所有 Claude 账户。主机命令仍按「授权」中的设置询问或放行；你自己设置的 Bash 禁用规则不会被改动。": "Al guardar, el modo anfitrión se reinicia y se sincroniza con todas las cuentas de Claude del entorno. Los comandos del anfitrión siguen preguntándose o permitiéndose según «Autorización»; tus propias reglas que bloquean Bash no se modifican."
 }
