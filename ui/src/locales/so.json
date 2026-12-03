@@ -3669,5 +3669,10 @@
   "允许一次": "Oggolow hal mar",
   "环境目录已不存在": "Gal-buugga deegaanka ma jiro",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "Xaaladda gelitaanka kombiyuutarkan weli way taallaa. Dooro gal ku yaal oo weli jira, Cage waxay halkaas deegaanka ka abuurtaa mar kale. Xogta deegaanka hore lama soo celin karo.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Gal-buugga kaydinta deegaanka ma jiro. Dooro gal ku yaal oo weli jira, ka dibna dib u bilow.",
+  "允许远程主机「{0}」使用主机模式？": "Ma loo oggolaadaa habka martigeliyaha kombiyuutarka fog ee «{0}»?",
+  "Claude 将以你的系统账户权限在{0}运行命令、启动软件和读写文件。Cage 会记住你的授权，关闭主机模式即可撤回。Claude Code 仍按自己的权限设置确认调用。": "Claude wuxuu {0} ku fulin karaa amarro, ka furi karaa barnaamijyo, kana akhrin karaa kuna qori karaa faylal isagoo adeegsanaya rukhsadaha akoonkaaga. Hal mar xaqiiji. Demi habka martigeliyaha si aad rukhsadda ugala noqoto. Claude Code weli wuxuu ku weydiin karaa xaqiijin iyadoo ku xiran dejimaha oggolaanshihiisa.",
+  "主机模式的命令和文件工具已获授权，可随时切回每次询问。": "Qalabka amarrada iyo faylasha ee habka martigeliyaha waa la oggolaaday. Waxaad dib u dooran kartaa in mar kasta lagu weydiiyo.",
+  "使用主机模式的命令和文件工具前会先询问。": "Xaqiijin ayaa lagu weydiin doonaa ka hor isticmaalka qalabka amarrada iyo faylasha ee habka martigeliyaha.",
+  "可在插件详情中查看和撤回授权。": "Rukhsadaha waad ka eegi kartaa kana noqon kartaa faahfaahinta kordhinta."
 }
