@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -193,6 +194,104 @@ class Relocation(unittest.TestCase):
         recovery, = Path(self.share).glob("workbench.recovered-*")
         self.assertEqual(Path(recovery, "cage", metadata).read_bytes(), b"new metadata")
         self.assertEqual(self.module["relocate"](self.home, "s"), "linked")
+
+    def test_cross_device_recovery_retries_and_preserves_both_histories(self):
+        volume = None
+        try:
+            if os.stat("/dev/shm").st_dev != os.stat(self.home).st_dev:
+                volume = tempfile.TemporaryDirectory(dir="/dev/shm")
+        except OSError:
+            pass
+        if volume is not None:
+            self.addCleanup(volume.cleanup)
+        external = Path(volume.name if volume is not None else self.home, "legacy-data")
+        external.mkdir()
+        Path(self.share).mkdir(parents=True)
+        Path(self.former).symlink_to(external)
+        (external / "original.jsonl").write_bytes(b"original history")
+
+        program = textwrap.dedent("""\
+            import errno, os, runpy, signal, sys
+            from pathlib import Path
+            script, home, phase, emulate = sys.argv[1:]
+            module = runpy.run_path(script)
+            functions = module["relocate"].__globals__
+
+            def kill():
+                os.kill(os.getpid(), signal.SIGKILL)
+
+            if phase == "rename":
+                functions["link_former"] = lambda _: kill()
+            link = os.link
+            share = Path(home) / ".local/share"
+
+            def link_entry(source, target, **kwargs):
+                source_path = Path(source)
+                if emulate == "True" and source_path.is_relative_to(share):
+                    first = source_path.relative_to(share).parts[0]
+                    if first.startswith("workbench.recovered-"):
+                        raise OSError(errno.EXDEV, "test: source on another device")
+                if source_path.parent.name.startswith(".recover-copy-") and Path(target).name == "race.jsonl":
+                    with Path(target).open("xb") as concurrent:
+                        concurrent.write(b"concurrent history")
+                return link(source, target, **kwargs)
+
+            os.link = link_entry
+
+            def copy_file(source, destination):
+                if phase == "partial":
+                    destination.write(source.read(3))
+                    destination.flush()
+                    kill()
+                destination.write(b"x" * len(source.read()))
+
+            if phase in ("partial", "corrupt"):
+                functions["shutil"].copyfileobj = copy_file
+            sys.argv = [script, home, "test"]
+            module["main"]()
+        """)
+
+        def run(phase):
+            return subprocess.run(
+                [sys.executable, "-I", "-c", program, str(SOURCE), self.home, phase, str(volume is None)],
+                capture_output=True, text=True,
+            )
+
+        self.assertEqual(run("rename").returncode, -signal.SIGKILL)
+        self.assertFalse(os.path.lexists(self.former))
+        Path(self.former).mkdir()
+        Path(self.former, "original.jsonl").write_bytes(b"conflicting history")
+        recovered = Path(self.former, "later.jsonl")
+        recovered.write_bytes(b"history written after the rename")
+        recovered.chmod(0o640)
+        os.utime(recovered, ns=(1_700_000_000_123_456_789,) * 2)
+        expected = recovered.stat()
+        Path(self.former, "latest").symlink_to("later.jsonl")
+
+        self.assertEqual(run("partial").returncode, -signal.SIGKILL)
+        self.assertFalse(Path(self.current, "later.jsonl").exists())
+        bad = run("corrupt")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("copy did not verify", bad.stderr)
+        self.assertFalse(Path(self.current, "later.jsonl").exists())
+
+        recovery, = Path(self.share).glob("workbench.recovered-*")
+        parked = recovery / "cage"
+        (parked / "race.jsonl").write_bytes(b"parked history")
+        resumed = run("resume")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(os.readlink(self.former), "workbench")
+        for root in (self.former, self.current):
+            self.assertEqual(Path(root, "original.jsonl").read_bytes(), b"original history")
+            self.assertEqual(Path(root, "latest").read_bytes(), b"history written after the rename")
+            self.assertEqual(Path(root, "race.jsonl").read_bytes(), b"concurrent history")
+        final = Path(self.current, "later.jsonl").stat()
+        self.assertEqual((final.st_mode, final.st_mtime_ns), (expected.st_mode, expected.st_mtime_ns))
+        self.assertEqual((final.st_uid, final.st_gid), (expected.st_uid, expected.st_gid))
+        self.assertNotEqual((final.st_dev, final.st_ino), (expected.st_dev, expected.st_ino))
+        self.assertEqual((parked / "original.jsonl").read_bytes(), b"conflicting history")
+        self.assertEqual((parked / "race.jsonl").read_bytes(), b"parked history")
+        self.assertEqual(self.module["relocate"](self.home, "test"), "linked")
 
     def test_marker_failure_keeps_current_directory_in_place(self):
         self.former_layout()

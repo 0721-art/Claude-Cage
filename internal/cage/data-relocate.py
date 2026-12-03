@@ -2,9 +2,8 @@
 
 It runs once per update from the session that applies the components, as the
 work account, before any current program is installed. It is never written
-into the environment. The data is moved, never copied: a rename within one
-file system keeps every file, its contents, owner, mode and times exactly as
-they were, and processes that already hold a file open keep using it.
+into the environment. Renaming the original directory keeps its files and
+open handles intact. Recovery can also publish additions across file systems.
 
 The former name stays as a relative link to the current one, so programs that
 were started before the update, or an earlier version restored after a failed
@@ -19,9 +18,11 @@ States after an interruption at any point, and what the next run does:
 - link in place: nothing to do.
 """
 
+import errno
 import fcntl
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -116,6 +117,62 @@ def link_former(share):
     fsync_directory(share)
 
 
+def copy_recovered_file(source, target):
+    with tempfile.TemporaryDirectory(prefix=".recover-copy-", dir=os.path.dirname(target)) as staging:
+        staged = os.path.join(staging, "entry")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(source, flags), "rb") as original, open(staged, "x+b") as copied:
+            initial = os.fstat(original.fileno())
+            if not stat.S_ISREG(initial.st_mode):
+                raise RelocationError("The recovered file changed type during recovery.")
+
+            shutil.copyfileobj(original, copied)
+            copied.flush()
+            original.seek(0)
+            copied.seek(0)
+            blocks = iter(lambda: original.read(1 << 20), b"")
+            if any(copied.read(len(block)) != block for block in blocks) or copied.read(1):
+                raise RelocationError("The recovered file copy did not verify.")
+
+            copied_fd = copied.fileno()
+            destination = os.fstat(copied_fd)
+            if (destination.st_uid, destination.st_gid) != (initial.st_uid, initial.st_gid):
+                os.fchown(copied_fd, initial.st_uid, initial.st_gid)
+            os.fchmod(copied_fd, stat.S_IMODE(initial.st_mode))
+            os.utime(copied_fd, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+            os.fsync(copied_fd)
+
+            final = os.fstat(original.fileno())
+            if (initial.st_size, initial.st_mtime_ns, initial.st_ctime_ns) != (
+                final.st_size, final.st_mtime_ns, final.st_ctime_ns
+            ) or not os.path.samestat(final, os.lstat(source)):
+                raise RelocationError("The recovered file changed during recovery.")
+
+            # Both names are on the destination volume. Linking publishes
+            # the verified copy atomically and preserves an existing entry.
+            os.link(staged, target)
+
+
+def publish_recovered(source, target):
+    try:
+        os.link(source, target, follow_symlinks=False)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+    if os.path.lexists(target):
+        return
+    mode = os.lstat(source).st_mode
+    if stat.S_ISREG(mode):
+        copy_recovered_file(source, target)
+    elif stat.S_ISLNK(mode):
+        os.symlink(os.readlink(source), target)
+    else:
+        # Live sockets and other special files can still be reached in the
+        # retained recovery directory, with their original inode.
+        os.symlink(os.path.abspath(source), target)
+
+
 def merge_recovered(source, current):
     """Publish additional entries without overwriting data at the current name."""
     with os.scandir(source) as entries:
@@ -130,7 +187,7 @@ def merge_recovered(source, current):
                     merge_recovered(entry.path, target)
             else:
                 try:
-                    os.link(entry.path, target, follow_symlinks=False)
+                    publish_recovered(entry.path, target)
                 except FileExistsError:
                     pass
     fsync_directory(current)

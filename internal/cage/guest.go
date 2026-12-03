@@ -86,7 +86,8 @@ var displayDensity string
 var displayGovernor string
 
 func displayGovernorScript() string {
-	return "sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
+	return "sudo install -d -m 0755 /usr/local/libexec\n" +
+		"sudo tee /usr/local/libexec/display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/libexec/display-governor\n"
 }
 
 //go:embed browser-phone.mjs
