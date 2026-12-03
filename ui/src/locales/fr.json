@@ -3669,5 +3669,12 @@
   "允许一次": "Autoriser une fois",
   "环境目录已不存在": "Le dossier de l'environnement n'existe plus",
   "这台电脑上的登录状态还在。请选择一个还在的本地文件夹，Cage 会在那里重新创建环境。原来的环境数据无法恢复。": "La session sur cet ordinateur est toujours ouverte. Choisissez un dossier local qui existe encore : Cage y recréera l'environnement. Les anciennes données d'environnement ne peuvent pas être récupérées.",
-  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Le dossier de stockage de l'environnement n'existe plus. Choisissez un dossier local qui existe encore, puis relancez."
+  "环境存储目录已不存在，请选择一个还在的本地文件夹后再启动": "Le dossier de stockage de l'environnement n'existe plus. Choisissez un dossier local qui existe encore, puis relancez.",
+  "项目外观": "Apparence du projet",
+  "颜色": "Couleur",
+  "图标": "Icône",
+  "紫色": "Violet",
+  "代码": "Code",
+  "文档": "Documents",
+  "实验": "Expérience"
 }
