@@ -806,6 +806,35 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(view["turns"][1]["text"], "phone answer")
         self.assertNotIn("private tool output", json.dumps(view))
 
+    @unittest.skipUnless(os.name == "posix", "guest relocation runs on POSIX")
+    def test_discover_keeps_active_account_terminal_after_relocation(self):
+        account = "a" * 24
+        former = self.home / ".local/share/cage"
+        config = former / "claude-accounts" / account / "config"
+        history = config / "projects/project" / (self.session + ".jsonl")
+        history.parent.mkdir(parents=True)
+        history.write_text(json.dumps({"cwd": self.project, "uuid": self.session, "type": "user",
+                                       "message": {"content": "existing history"}}) + "\n")
+        connection = str(uuid.uuid4())
+        state = former / "cli-channels" / connection / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"cli_id": self.session, "workspace": self.project, "config": str(config),
+                                     "pid": os.getpid(), "pid_birth": channel.process_birth(os.getpid())}))
+        relocation = source.parents[1] / "cage/data-relocate.py"
+        subprocess.run([sys.executable, "-I", str(relocation), str(self.home), "test"],
+                       check=True, capture_output=True, env=self.env)
+
+        with patch.object(channel, "running_sessions", return_value=[{"sessionId": self.session, "pid": os.getpid()}]):
+            rows = channel.discover({"accounts": [account], "workspaces": [self.project], "fresh": True})
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["cli_id"], self.session)
+            self.assertEqual(rows[0]["connection"], connection)
+            self.assertTrue(rows[0]["running"])
+            self.assertFalse(rows[0]["external_running"])
+            view = channel.view(channel.config_directory(account), self.session)
+            self.assertEqual(view["connection"], connection)
+            self.assertEqual([turn["prompt"] for turn in view["turns"]], ["existing history"])
+
     def test_history_pairs_tool_only_rows_and_keeps_task_notice(self):
         self.history(self.session, self.project, [
             {"type": "user", "message": {"content": "run"}},

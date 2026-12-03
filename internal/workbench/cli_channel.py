@@ -359,10 +359,15 @@ def connection_states():
     return [(path.parent.name, read_json(path, {})) for path in ROOT.glob("*/state.json")]
 
 
+def config_key(config):
+    return os.path.normcase(os.path.realpath(config)) if config else ""
+
+
 def connection_for(session_id, config, states=None):
     matches = []
+    key = config_key(config)
     for name, state in connection_states() if states is None else states:
-        if state.get("cli_id") == session_id and state.get("config") == str(config):
+        if state.get("cli_id") == session_id and config_key(state.get("config")) == key:
             matches.append((name, state))
     return max(matches, key=lambda item: (terminal_status(item[1]) != "exited", live(item[1].get("channel_pid")), item[1].get("updated_at", 0)), default=("", {}))
 
@@ -458,7 +463,8 @@ def stamp(info):
 
 
 def view_token(config, session_id):
-    states = [(n, s) for n, s in connection_states() if s.get("cli_id") == session_id and s.get("config") == str(config)]
+    key = config_key(config)
+    states = [(n, s) for n, s in connection_states() if s.get("cli_id") == session_id and config_key(s.get("config")) == key]
     conn, state = connection_for(session_id, config, states)
     path = next((config / "projects").glob("*/" + session_id + ".jsonl"), None)
     def st(t):
@@ -545,13 +551,20 @@ def running_sessions_cached(config, fresh=False):
 def discover(request):
     allowed = request["workspaces"]
     sessions = []
-    states = connection_states()
-    configs = {str(config_directory(account)) for account in request["accounts"]}
-    for _, state in states:
-        if state.get("config"):
-            configs.add(state["config"])
-    for config_name in configs:
+    configs = {}
+    states_by_config = {}
+    for account in request["accounts"]:
+        config = str(config_directory(account))
+        configs.setdefault(config_key(config), config)
+    for name, state in connection_states():
+        config = state.get("config")
+        if config:
+            key = config_key(config)
+            configs.setdefault(key, config)
+            states_by_config.setdefault(key, []).append((name, state))
+    for key, config_name in configs.items():
         config = Path(config_name)
+        states = states_by_config.get(key, [])
         running = None
         def observed_running():
             nonlocal running
@@ -612,7 +625,7 @@ def discover(request):
         for _, state in states:
             session_id = state.get("cli_id")
             workspace = state.get("workspace", "")
-            if state.get("config") != config_name or not session_id or session_id in found or not any(workspace_within(workspace, root) for root in allowed):
+            if not session_id or session_id in found or not any(workspace_within(workspace, root) for root in allowed):
                 continue
             item = view(config, session_id)
             process = process_state(session_id)
@@ -622,6 +635,7 @@ def discover(request):
             item["claude_desktop"] = process["claude_desktop"]
             item.pop("turns")
             sessions.append(item)
+            found.add(session_id)
     return sessions
 
 
@@ -861,7 +875,7 @@ def prepare_account_switch(request):
         if terminal_status(read_json(ROOT / connection / "state.json", {})) == "paused":
             raise ValueError(paused_notice)
         with state_file(connection) as state:
-            if state.get("cli_id") != sid or state.get("config") != str(config) or state.get("workspace") != workspace:
+            if state.get("cli_id") != sid or config_key(state.get("config")) != config_key(config) or state.get("workspace") != workspace:
                 raise ValueError("原会话身份或项目已变化，请刷新后重试")
             if terminal_status(state) == "paused":
                 raise ValueError(paused_notice)
@@ -1015,7 +1029,7 @@ def purge_session(request):
         path.unlink(missing_ok=True)
     for path in ROOT.glob("*/state.json"):
         state = read_json(path, {})
-        if state.get("cli_id") == session_id and state.get("config") == str(config):
+        if state.get("cli_id") == session_id and config_key(state.get("config")) == config_key(config):
             if terminal_status(state) != "exited":
                 raise ValueError("会话通道尚未退出，请稍后重试")
             shutil.rmtree(path.parent)

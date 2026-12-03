@@ -13,7 +13,7 @@
 # former directories stay as they are. A failed copy stops the update before
 # anything else changes; the next attempt starts again.
 legacy_copy=$(cat <<'LEGACY_COPY'
-import filecmp, os, shutil, stat, sys
+import filecmp, os, shutil, stat, sys, tempfile
 former, current, mode = sys.argv[1], sys.argv[2], int(sys.argv[3], 8)
 marker = os.path.join(current, '.settings-copied')
 if not os.path.isdir(former) or os.path.islink(former) or os.path.exists(marker):
@@ -25,24 +25,21 @@ for name in sorted(os.listdir(former)):
     source, target = os.path.join(former, name), os.path.join(current, name)
     info = os.lstat(source)
     # The component manifest is written anew once the update completes.
-    if name == 'components.json' or os.path.lexists(target) or not stat.S_ISREG(info.st_mode):
+    if name in ('components.json', 'components.updating') or os.path.lexists(target) or not stat.S_ISREG(info.st_mode):
         continue
-    staged = os.path.join(current, '.' + name + '.copy')
-    shutil.copy2(source, staged)
-    os.chown(staged, info.st_uid, info.st_gid)
-    # On disk before it takes the name: a power loss never leaves an empty
-    # setting where the copy was expected.
-    with open(staged, 'rb') as stream:
-        os.fsync(stream.fileno())
-    if not filecmp.cmp(source, staged, shallow=False):
-        os.unlink(staged)
-        sys.exit('Copying ' + name + ' did not verify; earlier settings are unchanged.')
-    os.replace(staged, target)
-# A copy interrupted before it took its name is left from an earlier attempt
-# whose source has since gone.
-for name in os.listdir(current):
-    if name.startswith('.') and name.endswith('.copy') and not os.path.lexists(os.path.join(former, name[1:-5])):
-        os.unlink(os.path.join(current, name))
+    with tempfile.TemporaryDirectory(prefix='.settings-copy-', dir=current) as staging:
+        staged = os.path.join(staging, 'setting')
+        shutil.copy2(source, staged)
+        os.chown(staged, info.st_uid, info.st_gid)
+        # Publish a complete file without replacing a setting created meanwhile.
+        with open(staged, 'rb') as stream:
+            os.fsync(stream.fileno())
+        if not filecmp.cmp(source, staged, shallow=False):
+            sys.exit('Copying ' + name + ' did not verify; earlier settings are unchanged.')
+        try:
+            os.link(staged, target)
+        except FileExistsError:
+            pass
 with open(marker, 'w') as stream:
     os.fsync(stream.fileno())
 directory = os.open(current, os.O_RDONLY | os.O_DIRECTORY)

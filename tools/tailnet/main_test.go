@@ -367,8 +367,8 @@ func TestResolveDeviceNameNeutralizesAndTracksRenameOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := fresh.resolveDeviceName(freshDir); err != nil || got != want || fresh.config.RenamedFrom != "" {
-		t.Fatalf("new identity = (%q, %v, renamed=%q), want (%q, nil, \"\")", got, err, fresh.config.RenamedFrom, want)
+	if got, err := fresh.resolveDeviceName(freshDir); err != nil || got != want || fresh.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("new identity = (%q, %v, renamed=%q), want (%q, nil, \"\")", got, err, fresh.config.Names[""].RenamedFrom, want)
 	}
 
 	legacyDir := t.TempDir()
@@ -383,18 +383,18 @@ func TestResolveDeviceNameNeutralizesAndTracksRenameOnce(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("legacy identity = (%q, %v), want %q", got, err, want)
 	}
-	if wantFormer := formerDeviceName(); wantFormer != want && legacy.config.RenamedFrom != wantFormer {
-		t.Fatalf("legacy RenamedFrom = %q, want %q", legacy.config.RenamedFrom, wantFormer)
+	if wantFormer := formerDeviceName(); wantFormer != want && legacy.config.Names[""].RenamedFrom != wantFormer {
+		t.Fatalf("legacy RenamedFrom = %q, want %q", legacy.config.Names[""].RenamedFrom, wantFormer)
 	}
 	// Acknowledging clears the one-time notice; a later resolve does not re-trigger it.
 	if _, err := legacy.run(context.Background(), request{Action: "acknowledge-rename"}); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.config.RenamedFrom != "" {
-		t.Fatalf("RenamedFrom not cleared: %q", legacy.config.RenamedFrom)
+	if legacy.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("RenamedFrom not cleared: %q", legacy.config.Names[""].RenamedFrom)
 	}
-	if got, err := legacy.resolveDeviceName(legacyDir); err != nil || got != want || legacy.config.RenamedFrom != "" {
-		t.Fatalf("repeat resolve = (%q, %v, renamed=%q)", got, err, legacy.config.RenamedFrom)
+	if got, err := legacy.resolveDeviceName(legacyDir); err != nil || got != want || legacy.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("repeat resolve = (%q, %v, renamed=%q)", got, err, legacy.config.Names[""].RenamedFrom)
 	}
 }
 

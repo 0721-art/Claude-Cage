@@ -458,7 +458,14 @@ try:
   f.flush();os.fsync(f.fileno())
  os.replace(name,p)
  os.fsync(directory)
- p.with_suffix('.updating').unlink()
+ legacy=p.parent.with_name('claude-cage')/'components.updating'
+ try: legacy.unlink()
+ except FileNotFoundError: pass
+ else:
+  legacy_directory=os.open(legacy.parent,os.O_RDONLY)
+  try: os.fsync(legacy_directory)
+  finally: os.close(legacy_directory)
+ p.with_suffix('.updating').unlink(missing_ok=True)
  os.fsync(directory)
 finally:
  if name is not None and os.path.exists(name): os.unlink(name)

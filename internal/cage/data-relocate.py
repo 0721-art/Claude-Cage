@@ -14,12 +14,17 @@ States after an interruption at any point, and what the next run does:
 - nothing changed yet: start again;
 - data previously at the current name set aside: kept as it is, start again;
 - directory renamed but the link not yet in place: the marker inside the
-  directory says so, and the link is added;
+  directory says so, and the link is added. If an old process recreated the
+  former directory, its additions are recovered into the moved data;
 - link in place: nothing to do.
 """
 
+import fcntl
 import os
+import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 CURRENT_NAME = "workbench"
@@ -70,25 +75,105 @@ def fsync_directory(path):
 
 def write_marker(directory):
     path = os.path.join(directory, MARKER)
-    if os.path.exists(path):
+    if os.path.lexists(path):
+        read_marker(directory)
         return
-    with open(path, "w") as stream:
-        stream.flush()
+    with open(path, "x") as stream:
         os.fsync(stream.fileno())
     fsync_directory(directory)
+
+
+def read_marker(directory):
+    path = os.path.join(directory, MARKER)
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise RelocationError("The relocation marker is not a regular file.")
+    with open(path, encoding="ascii", errors="replace") as stream:
+        recovery = stream.read(128)
+    if recovery and not re.fullmatch(r"workbench\.recovered-[a-zA-Z0-9_-]{1,64}", recovery):
+        raise RelocationError("The relocation marker is invalid.")
+    return recovery
+
+
+def record_recovery(current, name):
+    with tempfile.TemporaryDirectory(prefix=".relocation-", dir=current) as staging:
+        marker = os.path.join(staging, MARKER)
+        with open(marker, "w", encoding="ascii") as stream:
+            stream.write(name)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(marker, os.path.join(current, MARKER))
+    fsync_directory(current)
+
+
+def compatibility_link(former):
+    return os.path.islink(former) and os.readlink(former) == CURRENT_NAME
 
 
 def link_former(share):
     """Put the relative link at the former name; replace nothing."""
     former = os.path.join(share, FORMER_NAME)
-    if os.path.lexists(former):
-        return
-    staged = os.path.join(share, "." + FORMER_NAME + ".link")
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    os.symlink(CURRENT_NAME, staged)
-    os.rename(staged, former)
+    os.symlink(CURRENT_NAME, former)
     fsync_directory(share)
+
+
+def merge_recovered(source, current):
+    """Publish additional entries without overwriting data at the current name."""
+    with os.scandir(source) as entries:
+        for entry in entries:
+            target = os.path.join(current, entry.name)
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    os.mkdir(target, stat.S_IMODE(entry.stat(follow_symlinks=False).st_mode))
+                except FileExistsError:
+                    pass
+                if not os.path.islink(target) and os.path.isdir(target):
+                    merge_recovered(entry.path, target)
+            else:
+                try:
+                    os.link(entry.path, target, follow_symlinks=False)
+                except FileExistsError:
+                    pass
+    fsync_directory(current)
+
+
+def finish_relocation(share, former, current):
+    kept = []
+    recovery = read_marker(current)
+    while True:
+        linked = compatibility_link(former)
+        if not linked and not os.path.lexists(former):
+            try:
+                link_former(share)
+            except FileExistsError:
+                continue  # An older process recreated the directory again.
+            linked = True
+        if recovery:
+            folder = os.path.join(share, recovery)
+            source = os.path.join(folder, FORMER_NAME)
+            if not os.path.isdir(folder) or os.path.islink(folder):
+                raise RelocationError("The relocation recovery folder is missing or invalid.")
+            if os.path.lexists(source):
+                if not os.path.isdir(source) or os.path.islink(source):
+                    raise RelocationError("The recovered data directory is invalid.")
+                merge_recovered(source, current)
+                kept.append(source)
+            elif not linked:
+                if not os.path.isdir(former) or os.path.islink(former):
+                    raise RelocationError("The former data path was recreated and is not a directory.")
+                os.rename(former, source)
+                fsync_directory(folder)
+                fsync_directory(share)
+                continue
+            record_recovery(current, "")
+            recovery = ""
+        if linked:
+            return kept
+        if not os.path.isdir(former) or os.path.islink(former):
+            raise RelocationError("The former data path was recreated and is not a directory.")
+        folder = tempfile.mkdtemp(prefix=CURRENT_NAME + ".recovered-", dir=share)
+        fsync_directory(share)
+        recovery = os.path.basename(folder)
+        record_recovery(current, recovery)
 
 
 def rewrite_absolute_links(current, former_path, current_path):
@@ -101,16 +186,20 @@ def rewrite_absolute_links(current, former_path, current_path):
                 continue
             target = os.readlink(path)
             if target == former_path or target.startswith(prefix):
-                staged = os.path.join(directory, "." + name + ".relink")
-                if os.path.lexists(staged):
-                    os.unlink(staged)
-                os.symlink(current_path + target[len(former_path):], staged)
-                os.replace(staged, path)
+                with tempfile.TemporaryDirectory(prefix=".relink-", dir=directory) as staging:
+                    staged = os.path.join(staging, "link")
+                    os.symlink(current_path + target[len(former_path):], staged)
+                    os.replace(staged, path)
 
 
 def set_aside(share, current, stamp):
     """Data found at the current name before the move is kept, not merged."""
-    aside = os.path.join(share, CURRENT_NAME + ".before-relocation-" + stamp)
+    base = os.path.join(share, CURRENT_NAME + ".before-relocation-" + stamp)
+    aside = base
+    suffix = 1
+    while os.path.lexists(aside):
+        aside = f"{base}-{suffix}"
+        suffix += 1
     os.rename(current, aside)
     fsync_directory(share)
     return aside
@@ -118,35 +207,41 @@ def set_aside(share, current, stamp):
 
 def relocate(home, stamp):
     share = os.path.join(home, ".local", "share")
+    try:
+        descriptor = os.open(share, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return "nothing"
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        return relocate_locked(share, stamp)
+    finally:
+        os.close(descriptor)
+
+
+def relocate_locked(share, stamp):
     former = os.path.join(share, FORMER_NAME)
     current = os.path.join(share, CURRENT_NAME)
     former_path = os.path.abspath(former)
     current_path = os.path.abspath(current)
 
-    if os.path.islink(former) and os.readlink(former) == CURRENT_NAME:
-        if os.path.isdir(current) and os.path.exists(os.path.join(current, MARKER)):
-            rewrite_absolute_links(current, former_path, current_path)
-        return "linked"
-    if not os.path.lexists(former):
-        # Renamed by an earlier run that was stopped before the link.
-        if os.path.isdir(current) and not os.path.islink(current) and os.path.exists(os.path.join(current, MARKER)):
-            link_former(share)
-            rewrite_absolute_links(current, former_path, current_path)
-            return "linked"
-        return "nothing"
-    if not os.path.isdir(former):
-        # Not something earlier versions created; leave it alone.
-        return "nothing"
-    if os.path.islink(current) and os.path.realpath(current) == os.path.realpath(former):
+    if not compatibility_link(former) and os.path.islink(current) and os.path.realpath(current) == os.path.realpath(former):
         # The data could not be moved earlier; the current name refers to it.
         return "referenced"
+    if os.path.isdir(current) and os.path.lexists(os.path.join(current, MARKER)):
+        kept = finish_relocation(share, former, current)
+        rewrite_absolute_links(current, former_path, current_path)
+        return "recovered, later data kept at " + ", ".join(kept) if kept else "linked"
+    if compatibility_link(former):
+        return "linked"
+    if not os.path.isdir(former):
+        return "nothing"
 
-    aside = None
-    if os.path.lexists(current):
-        aside = set_aside(share, current, stamp)
     write_marker(former)
     before_root = identity(former)
     before = directories(former)
+    aside = None
+    if os.path.lexists(current):
+        aside = set_aside(share, current, stamp)
     try:
         os.rename(former, current)
     except OSError:
@@ -157,13 +252,17 @@ def relocate(home, stamp):
             fsync_directory(share)
             return "referenced"
         os.rename(aside, current)
+        fsync_directory(share)
         raise RelocationError("The data directory could not be renamed; nothing was changed.")
-    link_former(share)
+    fsync_directory(share)
     after = directories(current) if os.path.isdir(current) else {}
     if identity(current) != before_root or any(after.get(name) != value for name, value in before.items()):
         rollback(share, aside)
         raise RelocationError("The renamed data directory did not match; the previous names were restored.")
+    kept = finish_relocation(share, former, current)
     rewrite_absolute_links(current, former_path, current_path)
+    if kept:
+        return "recovered, later data kept at " + ", ".join(kept)
     return "moved" if aside is None else "moved, earlier data kept at " + aside
 
 
@@ -188,7 +287,7 @@ def main():
         result = relocate(home, stamp)
     except (OSError, RelocationError) as error:
         sys.exit("Data directory: " + str(error))
-    if result.startswith("moved"):
+    if result.startswith(("moved", "recovered")):
         print("Data directory: " + result)
 
 

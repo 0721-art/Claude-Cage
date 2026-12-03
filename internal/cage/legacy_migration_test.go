@@ -71,8 +71,8 @@ func TestLegacySettingsAreCopiedOnceAndKept(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(current, "display-scale"), []byte("1.5"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Left behind by an attempt that was stopped before the copy took its name.
-	if err := os.WriteFile(filepath.Join(current, ".browser-password.copy"), []byte("partial"), 0o600); err != nil {
+	// This user file has the old staging suffix but no corresponding source.
+	if err := os.WriteFile(filepath.Join(current, ".notes.copy"), []byte("notes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	formerBefore := snapshotFiles(t, former)
@@ -105,10 +105,13 @@ func TestLegacySettingsAreCopiedOnceAndKept(t *testing.T) {
 			t.Fatalf("%s mode %v, want %v", name, info.Mode().Perm(), file.mode)
 		}
 	}
-	for _, name := range []string{"linked", "folder", ".browser-password.copy"} {
+	for _, name := range []string{"linked", "folder"} {
 		if _, err := os.Lstat(filepath.Join(current, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s present in the current directory: %v", name, err)
 		}
+	}
+	if notes, err := os.ReadFile(filepath.Join(current, ".notes.copy")); err != nil || string(notes) != "notes" {
+		t.Fatal("user file with staging suffix was changed", err)
 	}
 	if !bytes.Equal(snapshotFiles(t, former), formerBefore) {
 		t.Fatal("the former directory changed")
@@ -140,8 +143,8 @@ func TestLegacySettingsCopySurvivesMidMigrationInterruptionAndVerifyFailure(t *t
 	}
 	formerBefore := snapshotFiles(t, former)
 
-	// Simulate an interrupted run where alpha was copied, beta left a partial
-	// staged file, and the completion marker was not yet written.
+	// Simulate an interrupted run where alpha was copied before completion.
+	// A user file also happens to have been given beta's former staging name.
 	if err := os.MkdirAll(current, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -158,8 +161,8 @@ func TestLegacySettingsCopySurvivesMidMigrationInterruptionAndVerifyFailure(t *t
 	if out, err := exec.Command(python, "-I", "-c", failing, former, current, "700").CombinedOutput(); err == nil {
 		t.Fatalf("expected verification failure, succeeded: %s", out)
 	}
-	if _, err := os.Lstat(filepath.Join(current, ".beta.copy")); !os.IsNotExist(err) {
-		t.Fatalf("failed staged copy was not cleaned up: %v", err)
+	if data, err := os.ReadFile(filepath.Join(current, ".beta.copy")); err != nil || string(data) != "truncated" {
+		t.Fatal("failed copy changed the user file", err)
 	}
 	if _, err := os.Lstat(filepath.Join(current, ".settings-copied")); !os.IsNotExist(err) {
 		t.Fatalf("marker written despite verification failure: %v", err)
@@ -177,6 +180,9 @@ func TestLegacySettingsCopySurvivesMidMigrationInterruptionAndVerifyFailure(t *t
 		if err != nil || string(got) != want {
 			t.Fatalf("%s: %q %v", name, got, err)
 		}
+	}
+	if data, err := os.ReadFile(filepath.Join(current, ".beta.copy")); err != nil || string(data) != "truncated" {
+		t.Fatal("successful copy changed the user file", err)
 	}
 	if _, err := os.Stat(filepath.Join(current, ".settings-copied")); err != nil {
 		t.Fatalf("completion marker missing after retry: %v", err)

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SOURCE = Path(__file__).with_name("data-relocate.py")
@@ -151,6 +152,75 @@ class Relocation(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.current))
         self.assertEqual(self.module["relocate"](self.home, "s"), "moved")
         self.assert_moved(before)
+
+    def test_recreated_former_directory_is_recovered_on_retry(self):
+        self.former_layout()
+        config = Path("claude-accounts", ACCOUNT, "config")
+        original = config / "projects/-home-x-p/s.jsonl"
+        later = config / "projects/-home-x-p/later.jsonl"
+        other = Path("claude-accounts/new-account/config/projects/project/new.jsonl")
+        metadata = config / ".claude.json"
+        first_history = Path(self.former, original).read_bytes()
+        first_metadata = Path(self.former, metadata).read_bytes()
+        program = (
+            "import os,runpy,signal,sys\n"
+            "m=runpy.run_path(sys.argv[1])\n"
+            "g=m['relocate'].__globals__\n"
+            "g[sys.argv[3]]=lambda *args: os.kill(os.getpid(), signal.SIGKILL)\n"
+            "m['relocate'](sys.argv[2],'s')\n"
+        )
+
+        def interrupt(function):
+            stopped = subprocess.run([sys.executable, "-I", "-c", program, str(SOURCE), self.home, function])
+            self.assertEqual(stopped.returncode, -signal.SIGKILL)
+
+        interrupt("link_former")
+        self.assertFalse(os.path.lexists(self.former))
+        for pathname, content in ((later, b"later history"), (other, b"new account"), (metadata, b"new metadata")):
+            path = Path(self.former, pathname)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        # Retry can itself stop after linking the former name, before merging.
+        interrupt("merge_recovered")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.former), "workbench")
+        for root in (self.former, self.current):
+            self.assertEqual(Path(root, original).read_bytes(), first_history)
+            self.assertEqual(Path(root, later).read_bytes(), b"later history")
+            self.assertEqual(Path(root, other).read_bytes(), b"new account")
+            self.assertEqual(Path(root, metadata).read_bytes(), first_metadata)
+        recovery, = Path(self.share).glob("workbench.recovered-*")
+        self.assertEqual(Path(recovery, "cage", metadata).read_bytes(), b"new metadata")
+        self.assertEqual(self.module["relocate"](self.home, "s"), "linked")
+
+    def test_marker_failure_keeps_current_directory_in_place(self):
+        self.former_layout()
+        Path(self.current).mkdir()
+        original = Path(self.current, "data")
+        original.write_bytes(b"existing")
+
+        def unwritable(_):
+            raise PermissionError("former directory is read-only")
+
+        with patch.dict(self.module["relocate"].__globals__, write_marker=unwritable):
+            with self.assertRaises(PermissionError):
+                self.module["relocate"](self.home, "s")
+        self.assertEqual(original.read_bytes(), b"existing")
+        self.assertFalse(list(Path(self.share).glob("workbench.before-relocation-*")))
+
+    def test_relink_preserves_existing_files_at_old_staging_names(self):
+        self.former_layout()
+        former_staging = Path(self.share, ".cage.link")
+        former_staging.write_bytes(b"existing file")
+        relink_staging = Path(self.former, "attachments", ".latest.relink")
+        relink_staging.write_bytes(b"existing attachment")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(former_staging.read_bytes(), b"existing file")
+        self.assertEqual(Path(self.current, "attachments", relink_staging.name).read_bytes(), b"existing attachment")
+        self.assertEqual(os.readlink(Path(self.current, "attachments", "latest")),
+                         os.path.join(self.current, "attachments", "files"))
 
     def test_data_already_at_the_current_name_is_set_aside_unchanged(self):
         before = self.former_layout()
