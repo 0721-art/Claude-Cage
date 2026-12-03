@@ -76,6 +76,8 @@ import {
   projectName,
   projectGroups,
   togglePinnedProject,
+  readProjectAppearances,
+  persistProjectAppearance,
   tabName,
   sameState,
   mergeTabs,
@@ -100,6 +102,11 @@ import "./appearance.css";
 import { stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+
+function readStoredProjectAppearances(key) {
+  try { return readProjectAppearances(key); }
+  catch { return {}; }
+}
 
 function App() {
   const tr = useTranslation();
@@ -189,6 +196,8 @@ function App() {
       readLocal(clientStorageKey("cage-sidebar-project-order"), {})),
     [savedProjectPins, setSavedProjectPins] = useState(() =>
       readLocal(clientStorageKey("cage-sidebar-project-pins"), {})),
+    [savedProjectAppearance, setSavedProjectAppearance] = useState(() =>
+      readStoredProjectAppearances(clientStorageKey("cage-sidebar-project-appearance"))),
     [savedTabs, setSavedTabs] = useState(readLocal(clientStorageKey("cage-tab-layout"), {})),
     [privateTabMetadata, setPrivateTabMetadata] = useState({}),
     [projectDialog, setProjectDialog] = useState(null),
@@ -212,6 +221,15 @@ function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const appearanceStorageKey = clientStorageKey("cage-sidebar-project-appearance");
+  useEffect(() => {
+    const sync = (event) => {
+      if (event && event.key !== null && event.key !== appearanceStorageKey && !event.key.startsWith(appearanceStorageKey + "/")) return;
+      setSavedProjectAppearance(readStoredProjectAppearances(appearanceStorageKey));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [appearanceStorageKey]);
   const shownSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth);
   // Keep feedback continuous until polling observes the accepted start job.
   const clientStatus = serverStatus && { ...serverStatus, keyboard: clientKeyboard(serverStatus.keyboard) };
@@ -1771,6 +1789,16 @@ function App() {
       notify("未能保存界面偏好，请检查本地存储空间。");
     }
   };
+  const updateProjectAppearance = (paths, value) => {
+    try {
+      for (const path of paths) persistProjectAppearance(appearanceStorageKey, tabLayoutKey, path, value);
+      setSavedProjectAppearance(readProjectAppearances(appearanceStorageKey));
+      return true;
+    } catch {
+      notify("未能保存界面偏好，请检查本地存储空间。");
+      return false;
+    }
+  };
   const changeTabMetadata = (next) => {
     const currentPrivateIDs = new Set(tabs.filter(tab => tab.incognito).map(tab => tab.id));
     const privateIDs = new Set([...currentPrivateIDs, ...Object.keys(privateTabMetadata[tabLayoutKey] || {}).filter(id => id !== "order" && id !== "sessionOrder")]);
@@ -2080,6 +2108,7 @@ function App() {
             projectGroups={groups}
             projectOrder={savedProjectOrder[tabLayoutKey]}
             pinnedProjects={savedProjectPins[tabLayoutKey] || []}
+            projectAppearances={savedProjectAppearance[tabLayoutKey] || {}}
             tabs={displayTabs}
             sessions={cliSessions.sessions.map(session => ({ ...session,
               claudeAccountNumber: claudeNumbers.get(session.account_id) }))}
@@ -2115,6 +2144,8 @@ function App() {
             onProjectPin={path => persist("cage-sidebar-project-pins",
               { ...savedProjectPins, [tabLayoutKey]: togglePinnedProject(savedProjectPins[tabLayoutKey], path) }, setSavedProjectPins)}
             onProjectRename={path => setRename({ id: path, title: projectName(path, groups), project: true, error: "" })}
+            onProjectAppearance={(path, value) =>
+              updateProjectAppearance([path], value)}
             onProjectEdit={path => setProjectDialog({ path, mode: "edit" })}
             onProjectRemove={path => setProjectDialog({ path, mode: "remove" })}
             onSessionReorder={(path, order) => changeTabMetadata({ ...metadata,
@@ -2692,6 +2723,7 @@ function App() {
                 { ...savedProjectOrder, [tabLayoutKey]: currentOrder.filter(path => !members.includes(path)) },
                 setSavedProjectOrder);
             }
+            updateProjectAppearance(members);
             await refreshSettings();
             await refreshStatus.current?.();
             if (members.includes(selectedProject)) setSelectedProject(workspace);
