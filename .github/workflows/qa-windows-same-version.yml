@@ -6,8 +6,8 @@ permissions:
   contents: read
   actions: read
 env:
-  CANDIDATE_SOURCE: a54133bf21a154ce14e1e25006d29fa672f57a7c
-  SIGNING_RUN: "47250944329"
+  CANDIDATE_SOURCE: 155b8b9206f9a1cd4005e23e6df000c1beab4622
+  SIGNING_RUN: "47253956045"
 jobs:
   signed:
     runs-on: ubuntu-latest
