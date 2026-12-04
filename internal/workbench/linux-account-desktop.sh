@@ -10,7 +10,7 @@ action=${5:-start}
 if [[ $id == default && $action == restore-default ]]; then
   # Archive only the original Electron profile. Account-specific Desktop
   # homes, Claude Code data and the user's keyrings are separate.
-  sudo systemctl stop desktop-session.service
+  if systemctl cat desktop-session.service >/dev/null 2>&1; then sudo systemctl stop desktop-session.service; fi
   python3 - <<'PYRESTORE'
 import os
 import tempfile
@@ -46,7 +46,10 @@ fi
 if [[ $id == default && $scope == delete ]]; then
   state=$(systemctl show --property=ActiveState --value desktop-session.service 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then
-    sudo systemctl stop desktop-session.service 2>/dev/null || ! systemctl is-active --quiet desktop-session.service
+    # A failed stop is fine only when the unit is no longer active. Written as
+    # an if: set -e ignores a status inverted with `!`, so `stop || ! is-active`
+    # would carry on with the session still running.
+    sudo systemctl stop desktop-session.service 2>/dev/null || if systemctl is-active --quiet desktop-session.service; then echo 'Could not stop the Desktop session.' >&2; exit 1; fi
   fi
   sudo systemctl reset-failed desktop-session.service 2>/dev/null || :
   if [[ -e /run/systemd/system/desktop-session.service.d/40-account.conf || -e /run/systemd/system/desktop-session.service.d/account-scope ]]; then
@@ -71,7 +74,7 @@ if [[ $scope == delete ]]; then
   fi
   state=$(systemctl show --property=ActiveState --value "$unit.service" 2>/dev/null || :)
   if [[ $state != "" && $state != inactive && $state != failed ]]; then
-    sudo systemctl stop "$unit.service" 2>/dev/null || ! systemctl is-active --quiet "$unit.service"
+    sudo systemctl stop "$unit.service" 2>/dev/null || if systemctl is-active --quiet "$unit.service"; then echo 'Could not stop the Desktop session.' >&2; exit 1; fi
   fi
   sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
   if [[ -d $base ]]; then
@@ -86,7 +89,7 @@ exec 9>"$base/launch.lock"
 flock -w 55 9
 if [[ $scope == stop ]]; then
   if systemctl is-active --quiet "$unit.service"; then
-    sudo systemctl stop "$unit.service" 2>/dev/null || ! systemctl is-active --quiet "$unit.service"
+    sudo systemctl stop "$unit.service" 2>/dev/null || if systemctl is-active --quiet "$unit.service"; then echo 'Could not stop the Desktop session.' >&2; exit 1; fi
   fi
   exit 0
 fi

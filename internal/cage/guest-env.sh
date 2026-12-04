@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Test libc itself. locale -a uses aliases and locale-gen can skip an
-# unsupported definition while still exiting successfully.
+# Match the generated name from locale -a exactly, then check that libc
+# can load the configured locale. locale-gen can succeed without it.
 cage_locale_available() {
+  local available
+  available=$(LC_ALL=C locale -a 2>/dev/null) || return 1
+  grep -Fxq "${CAGE_LOCALE%%.*}.utf8" <<< "$available" || return 1
   LC_ALL=C python3 -I -c 'import locale, sys; locale.setlocale(locale.LC_ALL, sys.argv[1])' "$CAGE_LOCALE" 2>/dev/null
 }
 if ! cage_locale_available; then
-  if ! grep -Fxq "$CAGE_LOCALE UTF-8" /etc/locale.gen; then
+  if ! grep -Fxq "$CAGE_LOCALE UTF-8" /etc/locale.gen 2>/dev/null; then
     printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
   fi
   sudo env LC_ALL=C locale-gen >/dev/null
   if ! cage_locale_available; then
-    printf 'Guest locale %s is unavailable after locale-gen.\n' "$CAGE_LOCALE" >&2
+    printf 'Guest locale %s unavailable after locale-gen. Expected %s in locale -a and a locale libc can load.\n' \
+      "$CAGE_LOCALE" "${CAGE_LOCALE%%.*}.utf8" >&2
     exit 1
   fi
 fi
