@@ -1,0 +1,51 @@
+name: Windows signed 0.2.5 repair over the original 0.2.5
+on:
+  push:
+    branches: [codex/qa-win-025-repair-1466]
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE_SOURCE: a54133bf21a154ce14e1e25006d29fa672f57a7c
+  SIGNING_RUN: "47250944329"
+jobs:
+  signed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Wait for the signed Windows release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 120); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNING_RUN")
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNING_RUN/jobs?per_page=100")
+            status=$(jq -r '[.jobs[] | select(.name == "windows / release")][0].conclusion // ""' <<<"$jobs")
+            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNING_RUN/artifacts")
+            if [[ "$status" == success ]] && jq -e '.artifacts | any(.name == "release-windows" and (.expired | not))' <<<"$artifacts" >/dev/null; then exit 0; fi
+            case "$status" in ""|success) ;; *) echo "Windows signing: $status"; exit 1 ;; esac
+            if [[ $(jq -r '.status' <<<"$run") == completed ]]; then echo 'Signed Windows artifact unavailable'; exit 1; fi
+            sleep 40
+          done
+          exit 1
+  upgrade:
+    needs: signed
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QA_PATH: ${{ github.workspace }}/.github/windows-upgrade-qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install released 0.2.5 then cover it with the signed 0.2.5 repair installer
+        shell: pwsh
+        run: '& "$env:QA_PATH/upgrade.ps1"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-upgrade-025-repair
+          path: windows-upgrade.json
+          if-no-files-found: error
+          retention-days: 30
