@@ -1,208 +1,129 @@
-name: Three-platform checks and test packages
+name: Verify final signed Intel disk image with Debian 13 first boot
 on:
-  # The website and user guides have their own workflow (www.yml) and are in
-  # no package, so changes limited to them skip the three-platform builds.
-  # Branches are checked once, through their pull request (pr-checks.yml calls
-  # this workflow). A branch without a pull request can be run by hand.
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'README*.md'
-      - 'www/**'
-      - 'docs/guide/**'
-      - 'docs/releases/**'
-      - 'assets/claude-cage-character.png'
-      - 'assets/community-browser-check-cropped.png'
-      - 'assets/community-browser-check.png'
-      - 'assets/community-qq.png'
-      - 'assets/community-wechat.png'
-      - 'assets/network-checks.png'
-  workflow_call:
   workflow_dispatch:
-permissions:
-  contents: read
-concurrency:
-  group: cage-ci-${{ github.event_name }}-${{ github.ref }}
-  # A newer pull request or manual run replaces the older one. On main every
-  # merge already passed its pull request checks, so a running push check is
-  # allowed to finish (its packages may feed platform-preview.yml); GitHub
-  # still replaces a queued, not yet started main run with the newest push.
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+    inputs:
+      source_ref:
+        description: Exact release source SHA
+        required: true
+        type: string
+      release_id:
+        description: Owner-supplied draft release ID
+        required: true
+        type: string
+      asset_id:
+        description: Owner-supplied Intel disk image asset ID
+        required: true
+        type: string
+      digest:
+        description: Final notarized disk image SHA-256
+        required: true
+        type: string
+permissions: {}
 jobs:
-  workflow-checks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  final-intel:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Lee-xeo/Claude-Cage' && github.ref == 'refs/heads/codex/qa-repair-025-guest-start-intel'
+    # Only the numeric draft asset GET uses GH_TOKEN. Draft visibility is restricted to collaborators with push access.
+    permissions:
+      contents: write
+      actions: read
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
+      - name: Validate identifiers and download the owner's draft disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          ASSET_ID: ${{ inputs.asset_id }}
+          DIGEST: ${{ inputs.digest }}
+        shell: bash
+        run: |
+          set -eu
+          [[ "$SOURCE_REF" =~ ^[a-f0-9]{40}$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ && "$ASSET_ID" =~ ^[0-9]+$ ]]
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -n kern.hv_support)" = 1
+          repo='repos/Lee-xeo/Claude-Cage'
+          gh api --method GET "$repo/releases/$RELEASE_ID" > "$RUNNER_TEMP/release.json"
+          jq -e --argjson id "$RELEASE_ID" --argjson asset "$ASSET_ID" --arg digest "sha256:$DIGEST" --arg source "$SOURCE_REF" '
+            .id==$id and .draft==true and .tag_name=="v0.2.5-repair-qa-a54133bf" and .target_commitish==$source and any(.assets[]; .id==$asset and .state=="uploaded" and .name=="Cage-0.2.5-macos-amd64.dmg" and .digest==$digest)
+          ' "$RUNNER_TEMP/release.json" >/dev/null
+          gh api --method GET -H 'Accept: application/octet-stream' "$repo/releases/assets/$ASSET_ID" > "$RUNNER_TEMP/Intel.dmg"
+          cd "$RUNNER_TEMP"
+          echo "$DIGEST  Intel.dmg" | shasum -a 256 -c -
+          rm -f release.json
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+          fetch-depth: 3
+          path: qa
+      - uses: actions/checkout@v4
         with:
-          node-version: 24
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+          path: product
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - uses: actions/setup-java@v4
+          go-version-file: product/go.mod
+          cache: false
+      - uses: actions/setup-python@v6
         with:
-          distribution: temurin
-          java-version: '21'
-      - name: Version consistency and release safety tests
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47132882765
+          name: verified-debian-13-amd64
+          path: ${{ runner.temp }}/verified-debian
+      - name: Verify both Apple tickets and boot directly from the read-only signed DMG
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          ASSET_ID: ${{ inputs.asset_id }}
+          DIGEST: ${{ inputs.digest }}
         run: |
-          node scripts/check-repository-files.mjs
-          node scripts/check-script-syntax.mjs
-          node scripts/check-version.mjs
-          node scripts/check-native-actions.mjs
-          node --test scripts/check-script-syntax.test.mjs scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs scripts/esigner.test.mjs scripts/contribution-invite.test.mjs scripts/issue-system-labels.test.mjs scripts/fetch-build-artifact.test.mjs scripts/is-main-module.test.mjs scripts/bundle-qemu-sources.test.mjs scripts/agent-bootstrap.test.mjs scripts/npm-launcher.test.mjs scripts/macos-build-env.test.mjs scripts/proxy-core.test.mjs scripts/test-proxy-core.test.mjs scripts/package-size-report.test.mjs
-          pwsh -NoProfile -File scripts/test-windows-signing.ps1
-      - name: Validate workflow syntax
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -color
-      - name: Guest creation preference contracts
-        run: |
-          node internal/cage/device-observation.test.mjs
-          node internal/cage/browser-audit.test.mjs
-          node --test internal/cage/browser-cookies.test.mjs ui/scripts/cursor-fallback.test.mjs
-  browser-popups:
-    needs: workflow-checks
-    # The Debian guest controller is Linux-only; hosts never run it directly.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Install isolation and display tools
-        run: |
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::ForceIPv4 "true";\n' | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            existing=$(cat /etc/apt/apt-mirrors.txt)
-            {
-              printf '%s\n' \
-                http://mirrors.edge.kernel.org/ubuntu/ \
-                http://mirrors.mit.edu/ubuntu/ \
-                http://mirror.math.princeton.edu/pub/ubuntu/
-              printf '%s\n' "$existing"
-            } | awk 'NF && !seen[$0]++' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-          fi
-          sudo apt-get update && sudo apt-get install -y bubblewrap xvfb
-      - name: Test real Chromium popups through the guest browser controller
-        run: |
-          prefix="$RUNNER_TEMP/popup-playwright"
-          npm install --prefix "$prefix" --no-save --ignore-scripts playwright-core@1.65.0
-          node "$prefix/node_modules/playwright-core/cli.js" install --with-deps chromium
-          CAGE_BROWSER_TEST_CHROMIUM="$(node --input-type=module -e "const { chromium } = await import(process.argv[1]); console.log(chromium.executablePath());" "$prefix/node_modules/playwright-core/index.mjs")"
-          test -x "$CAGE_BROWSER_TEST_CHROMIUM" || { echo 'Chromium is required; popup tests must not skip.' >&2; exit 1; }
-          export CAGE_BROWSER_TEST_CHROMIUM
-          xvfb-run -a node --test internal/cage/browser-popup.integration.mjs
-  linux-integration:
-    needs: workflow-checks
-    # A hosted VM, not a container: the proxy lifecycle binds a physical
-    # network interface and the VM boot needs /dev/kvm.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Start, route through and stop the bundled proxy core
-        run: |
-          bash scripts/fetch-linux-proxy-core.sh
-          node scripts/test-proxy-core.mjs _output/linux-deps/mihomo --lifecycle
-      - name: Install QEMU and open KVM to this user
-        run: |
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::ForceIPv4 "true";\n' | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            existing=$(cat /etc/apt/apt-mirrors.txt)
-            {
-              printf '%s\n' \
-                http://mirrors.edge.kernel.org/ubuntu/ \
-                http://mirrors.mit.edu/ubuntu/ \
-                http://mirror.math.princeton.edu/pub/ubuntu/
-              printf '%s\n' "$existing"
-            } | awk 'NF && !seen[$0]++' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-          fi
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules > /dev/null
-          sudo udevadm control --reload-rules
-          # Wait for the rule to be applied before checking it.
-          sudo udevadm trigger --name-match=kvm --settle
-          ls -l /dev/kvm
-          test -w /dev/kvm
-      - name: Boot a Debian VM and check its shares and network policy
-        # First run on a hosted runner: reported, not yet required. Remove
-        # continue-on-error once it has passed on main.
-        continue-on-error: true
-        run: make test-vm
-  macos:
-    needs: workflow-checks
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      ref: ${{ github.sha }}
-      release: false
-      artifact_name: cage-macos-arm64-test
-  macos-intel:
-    needs: workflow-checks
-    uses: ./.github/workflows/macos-intel-build.yml
-    with:
-      ref: ${{ github.sha }}
-      artifact_name: cage-macos-amd64-test
-  windows-updates:
-    needs: workflow-checks
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && '["windows-2025", "windows-2022"]' || '["windows-2025"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      # Same checksum-pinned ZIP cache as the windows-toolchain action, so this
-      # job does not depend on a fresh SourceForge download each run.
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/nsis-*.zip
-          key: windows-nsis-${{ hashFiles('scripts/install-nsis.ps1') }}
-      - name: Install the verified NSIS compiler
-        run: ./scripts/install-nsis.ps1
-      - name: Install the verified WebView2 prerequisite
-        run: ./scripts/install-webview2.ps1
-      - name: Verify signed update, rejection and rollback transactions
-        run: ./scripts/test-windows-update-flow.ps1
+          set -euo pipefail
+          dmg="$RUNNER_TEMP/Intel.dmg"
+          mkdir -p "$RUNNER_TEMP/final-proof" "$RUNNER_TEMP/mnt"
+          test "$SOURCE_REF" = a54133bf21a154ce14e1e25006d29fa672f57a7c
+          test "$(git -C product rev-parse HEAD)" = "$SOURCE_REF"
+          cmp qa/internal/cage/guest-legacy-cleanup.sh product/internal/cage/guest-legacy-cleanup.sh
+          git -C qa merge-base --is-ancestor "$SOURCE_REF" HEAD
+          hdiutil verify "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$RUNNER_TEMP/mnt"
+          trap 'hdiutil detach "$RUNNER_TEMP/mnt" >/dev/null || true' EXIT
+          app="$RUNNER_TEMP/mnt/Cage.app"
+          shell="$app/Contents/Resources/cage"
+          runtime="$app/Contents/Resources/intel-macos/runtime"
+          qemu="$runtime/bin/qemu-system-x86_64"
+          codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          appteam=$(codesign -dvv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          test -n "$appteam" && test "$appteam" != 'not set'
+          for binary in "$app/Contents/MacOS/Cage" "$shell" "$qemu" "$runtime/bin/qemu-img"; do
+            test "$(lipo -archs "$binary")" = x86_64
+            codesign --verify --strict "$binary"
+            test "$(codesign -dvv "$binary" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$appteam"
+          done
+          codesign -d --entitlements - --xml "$qemu" > "$RUNNER_TEMP/qemu.plist" 2>/dev/null
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.hypervisor' "$RUNNER_TEMP/qemu.plist")" = true
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          test "$version" = 0.2.5
+          test "$(go version -m "$shell" | sed -n 's/.*vcs.revision=//p')" = "$SOURCE_REF"
+          test "$("$shell" version)" = 0.2.5
+          cmp qa/patches/qemu-intel-macos/0001-hvf-unmap-only-mapped-ranges.patch product/patches/qemu-intel-macos/0001-hvf-unmap-only-mapped-ranges.patch
+          cmp qa/third_party/lima/templates/_images/debian-13.yaml product/third_party/lima/templates/_images/debian-13.yaml
+          python3 qa/scripts/qa-intel-debian13-boot.py "$app" "$RUNNER_TEMP/final-proof/guest.json" "$RUNNER_TEMP/verified-debian/debian.qcow2"
+          jq --arg sha "$SOURCE_REF" --arg dmg "$DIGEST" --arg release "$RELEASE_ID" --arg asset "$ASSET_ID" --arg team "$appteam" --arg version "$version" '.+{sourceCommit:$sha,finalDmgSHA256:$dmg,draftReleaseID:$release,draftAssetID:$asset,teamID:$team,version:$version,appTicket:true,dmgTicket:true,executedFromReadOnlyFinalDMG:true}' "$RUNNER_TEMP/final-proof/guest.json" > "$RUNNER_TEMP/final-proof/final.json"
+          cat "$RUNNER_TEMP/final-proof/final.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: updater-${{ matrix.os }}-reports
-          path: ${{ runner.temp }}/cage-smoke-update-*.json
-          if-no-files-found: ignore
-  windows:
-    needs: workflow-checks
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      ref: ${{ github.sha }}
-      release: false
-      artifact_name: cage-windows-amd64-test
-      all_windows_versions: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' }}
-  linux:
-    needs: workflow-checks
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      ref: ${{ github.sha }}
-      release: false
-      artifact_name: cage-linux-amd64-test
+          name: final-signed-intel-debian-first-boot
+          path: ${{ runner.temp }}/final-proof/
+          if-no-files-found: warn
+          retention-days: 5
