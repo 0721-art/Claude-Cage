@@ -3,6 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then echo 'Cage.app must be built on macOS.' >&2; exit 1; fi
 case "${1:-}" in ''|--install|--intel-macos-test) ;; *) echo 'Usage: scripts/build-app.sh [--install|--intel-macos-test]' >&2; exit 2 ;; esac
+# The Swift launcher targets uname -m; build the Go backend (and so the guest
+# architecture it selects) for the same machine, not a stale go env GOARCH (#1492).
+case "$(uname -m)" in
+  arm64) native_goarch=arm64 ;;
+  x86_64) native_goarch=amd64 ;;
+  *) printf 'Unsupported Mac architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+esac
 bundle_id=io.github.lee-xeo.claude-cage
 app_name=Cage
 if [[ "${1:-}" == --intel-macos-test ]]; then
@@ -66,12 +73,17 @@ if ! make cage-ui; then
     "$(node -v 2>/dev/null || echo unknown)" "$(command -v node)" "$macos_node_range" >&2
   exit 1
 fi
-if ! make -o cage-ui cage VERSION="$version"; then
+if ! make -o cage-ui cage VERSION="$version" GOOS=darwin GOARCH="$native_goarch"; then
   cat >&2 <<'EOF'
 make cage failed. If the error is a Go toolchain or module download (proxy.golang.org, sum.golang.org,
 or the Go 1.27.3 toolchain for tools/tailnet), point Go at reachable mirrors and rerun, for example:
   GOPROXY=https://goproxy.cn,direct GOSUMDB=sum.golang.google.cn bash scripts/build-app.sh
 EOF
+  exit 1
+fi
+backend_arch="$(xcrun lipo -archs _output/bin/cage)"
+if [[ "$backend_arch" != "$(uname -m)" ]]; then
+  printf '_output/bin/cage was built for %s, not this Mac (%s).\n' "$backend_arch" "$(uname -m)" >&2
   exit 1
 fi
 _output/bin/cage verify-web-assets

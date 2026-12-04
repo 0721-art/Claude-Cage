@@ -520,7 +520,7 @@ test(
 
 // Runs a copy of build-app.sh with stubbed host tools; make and the mihomo
 // download only record their calls.
-async function runBuildApp(t, { nodeVersion, failTarget = "" }) {
+async function runBuildApp(t, { nodeVersion, failTarget = "", machine = "arm64", env = {} }) {
   const root = await mkdtemp(path.join(os.tmpdir(), "cage-build-app-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDir = path.join(root, "bin");
@@ -532,9 +532,9 @@ async function runBuildApp(t, { nodeVersion, failTarget = "" }) {
   await writeFile(path.join(root, "VERSION"), "0.2.2\n");
   const log = path.join(root, "calls.log");
   await writeFile(path.join(scriptsDir, "fetch-proxy-core.sh"), `echo fetch-proxy-core >> ${JSON.stringify(log)}\n`);
-  await writeStub(binDir, "uname", "echo Darwin");
+  await writeStub(binDir, "uname", `if [ "$1" = -m ]; then echo ${machine}; else echo Darwin; fi`);
   await writeStub(binDir, "uv", "exit 0");
-  await writeStub(binDir, "xcrun", "exit 0");
+  await writeStub(binDir, "xcrun", 'if [ "$1" = lipo ]; then echo "$FIXTURE_BACKEND_ARCH"; fi');
   await writeStub(binDir, "node", `echo ${nodeVersion}`);
   await writeStub(
     binDir,
@@ -548,7 +548,7 @@ async function runBuildApp(t, { nodeVersion, failTarget = "" }) {
   );
   const res = spawnSync(bashPath, [path.join(scriptsDir, "build-app.sh")], {
     cwd: root,
-    env: { ...process.env, PATH: `${binDir}:/usr/bin:/bin`, HOME: root },
+    env: { ...process.env, PATH: `${binDir}:/usr/bin:/bin`, HOME: root, ...env },
     encoding: "utf8",
   });
   const calls = await readFile(log, "utf8").catch(() => "");
@@ -587,6 +587,34 @@ test(
     assert.equal(res.status, 1, res.stderr);
     assert.match(res.stderr, /GOPROXY=https:\/\/goproxy\.cn/);
     assert.doesNotMatch(res.stderr, /workbench UI failed/);
-    assert.equal(calls, "fetch-proxy-core\nmake cage-ui\nmake -o cage-ui cage VERSION=0.2.2\n");
+    assert.equal(calls, "fetch-proxy-core\nmake cage-ui\nmake -o cage-ui cage VERSION=0.2.2 GOOS=darwin GOARCH=arm64\n");
   },
 );
+
+test(
+  "build-app.sh builds the Go backend for the launcher's architecture, not a stale GOARCH (#1492)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    for (const [machine, goarch, stale] of [
+      ["arm64", "arm64", "amd64"],
+      ["x86_64", "amd64", "arm64"],
+    ]) {
+      const { res, calls } = await runBuildApp(t, {
+        nodeVersion: "v22.12.0",
+        failTarget: "cage",
+        machine,
+        env: { GOOS: "linux", GOARCH: stale },
+      });
+      assert.equal(res.status, 1, res.stderr);
+      assert.match(calls, new RegExp(`^make -o cage-ui cage VERSION=0\\.2\\.2 GOOS=darwin GOARCH=${goarch}$`, "m"), machine);
+    }
+  },
+);
+
+test("build-app.sh rejects a mismatched backend before executing it", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const { res } = await runBuildApp(t, { nodeVersion: "v22.12.0", env: { FIXTURE_BACKEND_ARCH: "x86_64" } });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /built for x86_64, not this Mac \(arm64\)/);
+});
