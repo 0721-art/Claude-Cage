@@ -81,7 +81,7 @@
 
 ## التنزيل والتثبيت
 
-يدعم Cage أنظمة macOS وWindows وLinux: أجهزة Apple Silicon وIntel Mac مع macOS 14+، وWindows 10 22H2 / 11 x64، وDebian 12 / Ubuntu 22.04 / 24.04 x86_64. لا يُدعم Windows ARM64 أو Linux ARM64 حاليًا. [macOS](docs/getting-started.md) · [Windows](docs/windows.md) · [Linux](docs/linux.md).
+يدعم Cage أنظمة macOS وWindows وLinux: أجهزة Apple Silicon وIntel Mac مع macOS 14+، وWindows 10 22H2 / 11 x64، وDebian 12 / Ubuntu 22.04 / 24.04 x86_64. يمكن بناء حزمة سطح المكتب من المصدر على Ubuntu 24.04 ARM64 باتباع دليل Linux. لا يُدعم Windows ARM64 حاليًا. [macOS](docs/getting-started.md) · [Windows](docs/windows.md) · [Linux](docs/linux.md).
 
 1. تنزيل التطبيق: [macOS / Windows / Linux](https://claude-cage.com/ar/#download).
 2. macOS: افتح حزمة التثبيت واسحب **Cage** في **التطبيقات**; ثم قم بتشغيله من التطبيقات. Windows: [دليل التثبيت](docs/windows.md#安装并开始工作) · Linux: [دليل التثبيت](docs/linux.md#安装并开始工作).
