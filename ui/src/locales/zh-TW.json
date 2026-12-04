@@ -2836,6 +2836,7 @@
   "Claude Desktop 尚未启动": "Claude Desktop 尚未啟動",
   "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code 正在安裝或更新，請等待完成後重試",
   "未找到官方 Claude Code CLI，请先在环境中安装后重试": "找不到官方 Claude Code CLI，請先在環境中安裝後重試",
+  "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留": "找不到官方 Claude Code CLI，可能是背景自動更新中斷。請在「版本與元件」中點選「更新環境工具」重新安裝；工作階段歷史已保留",
   "Claude Desktop 输入": "Claude Desktop 輸入",
   "Clipboard content unavailable": "無法取得剪貼簿內容",
   "Clipboard files were not read": "未能讀取剪貼簿檔案",

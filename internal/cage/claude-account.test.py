@@ -510,6 +510,36 @@ printf '%s\\n' "$@"
         self.assertEqual(denied.stdout, "")
         self.assertEqual(self.run_helper("native", FIRST, "auth", "logout", env=changed).stdout, "auth\0logout\0")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Cage pins the CLI only in its Linux guest")
+    def test_managed_launches_disable_background_self_update_except_explicit_update(self):
+        # #1490: an interrupted background self-update removed the executable.
+        capture = self.home / "updater-environment"
+        env = {**self.env, "TEST_CAPTURE_ENV": str(capture)}
+
+        def child_environment(*args):
+            capture.unlink(missing_ok=True)
+            self.run_helper(*args, env=env)
+            return dict(line.split("=", 1) for line in capture.read_text().splitlines() if "=" in line)
+
+        resumed = "00000000-0000-4000-8000-000000000000"
+        for args in (("run", FIRST), ("run", FIRST, "--resume", resumed), ("native", FIRST, "mcp", "list")):
+            self.assertEqual(child_environment(*args).get("DISABLE_AUTOUPDATER"), "1", args)
+        # An explicit update typed in a managed terminal reaches the CLI unchanged.
+        self.assertNotIn("DISABLE_AUTOUPDATER", child_environment("run", FIRST, "update"))
+        explicit = {**env, "DISABLE_AUTOUPDATER": "0"}
+        capture.unlink(missing_ok=True)
+        self.run_helper("run", FIRST, "update", env=explicit)
+        self.assertIn("DISABLE_AUTOUPDATER=0", capture.read_text().splitlines())
+
+    def test_missing_cli_notice_names_the_recovery_and_keeps_history(self):
+        output = io.StringIO()
+        with patch.object(helper, "main", side_effect=helper.ClaudeCLINotInstalled("x")), contextlib.redirect_stderr(output):
+            self.assertEqual(helper.entrypoint(["run", FIRST]), 1)
+        # The workbench classifies the leading clause; the rest is the recovery.
+        self.assertTrue(output.getvalue().startswith("未找到官方 Claude Code CLI"))
+        self.assertIn("更新环境工具", output.getvalue())
+        self.assertIn("会话历史已保留", output.getvalue())
+
     def test_official_process_receives_no_controller_flags_and_callbacks_still_work(self):
         capture = self.home / "child-environment"
         env = {**self.env, "BROWSER_LANG": "en-US", "WORKBENCH_TERMINAL": "1", "TEST_CAPTURE_ENV": str(capture)}

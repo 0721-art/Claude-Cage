@@ -67,6 +67,10 @@ class ClaudeCLINotInstalled(ValueError):
     pass
 
 
+# Shown in the terminal and matched by the workbench (cliconversation.CLIMissingMessage).
+CLAUDE_MISSING_MESSAGE = "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留"
+
+
 class ClaudeCLIInstalling(ValueError):
     pass
 
@@ -82,8 +86,11 @@ def config_directory(base):
     return Path.home() / ".claude" if base.name == DEFAULT else base / "config"
 
 
-def cli_environment(base):
+def cli_environment(base, *, updating=False):
     env = os.environ.copy()
+    # Cage owns normal guest updates. Keep explicit updater commands available.
+    if sys.platform.startswith("linux") and not updating:
+        env["DISABLE_AUTOUPDATER"] = "1"
     # Executing the real binary must never recurse into the terminal's claude shim.
     path = [p for p in env.get("PATH", os.defpath).split(os.pathsep) if p and p != SHIM]
     env["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), *path])
@@ -105,6 +112,11 @@ def cli_environment(base):
                  "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"):
         env.pop(name, None)
     return _runtime["environment"](env)
+
+
+def explicit_update(mode, rest):
+    # `claude update` typed in a managed terminal reaches us through the shim.
+    return mode in ("run", "native") and rest[:1] in (["update"], ["upgrade"], ["install"])
 
 
 def identity(binary, env, cwd, settings=(), timeout=10, pass_fds=()):
@@ -2687,7 +2699,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         return 0
     elif mode == "statusline":
         base.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-    env = cli_environment(base)
+    env = cli_environment(base, updating=explicit_update(mode, rest))
     if account_id == DEFAULT:
         directory = env.get("CLAUDE_CONFIG_DIR") or str(config_directory(base))
         endpoint = env.get("ANTHROPIC_BASE_URL", "").rstrip("/")
@@ -2830,7 +2842,8 @@ def entrypoint(args):
     except ClaudeCLIInstalling:
         print("Claude Code 正在安装或更新，请等待完成后重试。", file=sys.stderr)
     except ClaudeCLINotInstalled:
-        print("未找到官方 Claude Code CLI，请先在环境中安装后重试。", file=sys.stderr)
+        # The workbench matches the leading clause and shows its localized notice.
+        print(CLAUDE_MISSING_MESSAGE + "。", file=sys.stderr)
     except _runtime["RuntimePathConflict"]:
         print("终端运行路径发生冲突，原数据已保留，请同步环境组件后重试。", file=sys.stderr)
     except (OSError, ValueError, subprocess.SubprocessError, TypeError) as error:

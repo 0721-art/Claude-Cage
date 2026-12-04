@@ -121,6 +121,8 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "恢复代理连接失败：程序提前结束（退出码 1），未返回可识别的原因。连接恢复后会自动重试，也可手动重新检测。",
     "Claude Code 正在安装或更新，请等待完成后重试",
     "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+    // #1490: the recovery notice after an interrupted background self-update.
+    "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留",
   ];
 
   for (const { id } of languages) {

@@ -68,7 +68,8 @@ def register(config, cwd, grant):
         # stable across upgrades so ordinary updates do not replace settings.
         return isinstance(entry, dict) and entry.get("command") == sys.executable and entry.get("args") == args
     cli = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config)}
+    # A guest query must not start a background self-update of the pinned CLI (#1490).
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "DISABLE_AUTOUPDATER": "1"}
     result = subprocess.run([cli, "mcp", "add-json", "--scope", "local", NAME, json.dumps(spec)],
                             cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, timeout=8)

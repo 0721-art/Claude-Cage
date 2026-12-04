@@ -223,6 +223,57 @@ class ChannelTests(unittest.TestCase):
         self.assertNotIn("cage", json.dumps(settings).lower())
         self.assertFalse(any(key.upper().startswith("CAGE_") for key in execute.call_args.args[2]))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Cage pins the CLI only in its Linux guest")
+    def test_launches_and_session_queries_suppress_background_self_update(self):
+        # #1490: an interrupted background self-update removed the executable.
+        for request in ({"prefix": ["claude"]}, {"prefix": ["claude"], "resume": self.session}):
+            with patch.object(channel, "migrate_cage_policy"), patch.object(channel, "active_session", return_value=False), \
+                    patch.object(channel.os, "execvpe") as execute:
+                channel.launch({"id": str(uuid.uuid4()), **request})
+            self.assertEqual(execute.call_args.args[2].get("DISABLE_AUTOUPDATER"), "1", request)
+        listed = subprocess.CompletedProcess([], 0, "[]", "")
+        with patch.object(channel.subprocess, "run", return_value=listed) as run:
+            channel.running_sessions(str(self.home / ".claude"))
+        self.assertEqual(run.call_args.kwargs["env"]["DISABLE_AUTOUPDATER"], "1")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Cage pins the CLI only in its Linux guest")
+    def test_missing_cli_is_explained_and_saved_history_stays_readable(self):
+        empty = self.home / "no-tools"
+        empty.mkdir()
+        self.history(self.session, self.project, [{"type": "user", "message": {"content": "kept across the update"}}])
+        (self.home / ".claude/sessions").mkdir(parents=True)
+        with patch.dict(os.environ, {"PATH": str(empty)}), patch.dict(channel.client_runtime(), {"claude_installing": lambda: False}):
+            with self.assertRaises(channel.ClaudeMissing) as raised:
+                channel.running_sessions(str(self.home / ".claude"))
+            self.assertEqual(str(raised.exception), channel.CLAUDE_MISSING_MESSAGE)
+            # Discovery and opening surface it; the controller maps the exit.
+            with self.assertRaises(channel.ClaudeMissing):
+                channel.discover({"accounts": ["default"], "workspaces": [self.project]})
+            # A new terminal says the same instead of a bare "No such file".
+            with patch.object(channel, "migrate_cage_policy"), self.assertRaises(channel.ClaudeMissing):
+                channel.launch({"id": str(uuid.uuid4()), "prefix": ["claude"]})
+            # The saved transcript stays readable without the CLI.
+            item = channel.view(self.home / ".claude", self.session)
+            self.assertEqual([turn["prompt"] for turn in item["turns"]], ["kept across the update"])
+            self.assertFalse(item["running"])
+        # While the installer holds its lock the existing notice still applies.
+        with patch.dict(os.environ, {"PATH": str(empty)}), patch.dict(channel.client_runtime(), {"claude_installing": lambda: True}):
+            with self.assertRaises(SystemExit) as installing:
+                channel.running_sessions(str(self.home / ".claude"))
+            self.assertEqual(installing.exception.code, 76)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Cage pins the CLI only in its Linux guest")
+    def test_missing_cli_exit_status_reaches_the_controller(self):
+        empty = self.home / "no-tools"
+        empty.mkdir()
+        request = {"accounts": ["default"], "workspaces": [self.project]}
+        self.history(self.session, self.project, [{"type": "user", "message": {"content": "kept"}}])
+        result = subprocess.run([sys.executable, "-I", str(source), "discover", json.dumps(request)],
+                                env={**self.env, "PATH": str(empty)}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, channel.CLAUDE_MISSING_EXIT, result.stderr)
+        self.assertIn(channel.CLAUDE_MISSING_MESSAGE, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_launch_adds_bound_directories_as_literal_arguments(self):
         directory = self.home / "backend ' $literal"
         directory.mkdir()

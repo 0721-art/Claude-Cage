@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cliconversation"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
@@ -615,6 +616,18 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 
 const claudeInstallPendingMessage = "Claude Code 正在安装或更新，请等待完成后重试"
 
+// Cage installs and pins the guest's Claude Code (cage update-tools). The
+// CLI's own background updater replaces its executable in place; interrupted,
+// it leaves no executable and every later open and session listing fails
+// (#1490). Every launch Cage manages in the guest carries this assignment.
+// Only the launched program receives it: the shell a terminal returns to, and
+// an explicit `claude update`, keep the user's own setting.
+const claudeUpdaterGuard = "DISABLE_AUTOUPDATER=1"
+
+// claudeMissingMessage is shown when the guest has no runnable Claude Code
+// and no installer holds its lock. Saved sessions stay listed and readable.
+const claudeMissingMessage = cliconversation.CLIMissingMessage
+
 func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 	exitCode := -1
 	var exitErr *exec.ExitError
@@ -649,7 +662,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		strings.Contains(lower, "claude is not installed") ||
 		strings.Contains(lower, "claude: command not found"):
 		return &accountProbeError{
-			message:  "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+			message:  claudeMissingMessage,
 			cause:    err,
 			exitCode: exitCode,
 		}
@@ -759,7 +772,7 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 		env += `account_data="$HOME/.local/share/workbench"; if [ ! -e "$account_data" ] && [ ! -L "$account_data" ] && [ -d "$HOME/.local/share/cage" ]; then account_data="$HOME/.local/share/cage"; fi; export CLAUDE_CONFIG_DIR="$account_data/claude-accounts/$ACCOUNT_PROFILE_ID/config"; unset account_data; `
 	}
 	env += `export PATH="/usr/local/libexec/claude-wrapper:$PATH"; `
-	body := env + `eval "$TERMINAL_COMMAND"; unset TERMINAL_COMMAND; exec bash -i`
+	body := env + claudeUpdaterGuard + ` eval "$TERMINAL_COMMAND"; unset TERMINAL_COMMAND; exec bash -i`
 	return terminalEnvironment(workspace, terminalID) + "TERMINAL_COMMAND=" +
 		shellescape.Quote(command) + " bash -lic " + shellescape.Quote(body)
 }
@@ -780,5 +793,7 @@ func terminalScript(workspace, kind, command, terminalID string) string {
 	if kind != "claude" {
 		return prefix + "bash -l"
 	}
-	return prefix + "TERMINAL_COMMAND=" + shellescape.Quote(command) + " bash -lic " + shellescape.Quote("eval \"$TERMINAL_COMMAND\"; unset TERMINAL_COMMAND; exec bash -il")
+	// The assignment applies to the saved command only (after the login
+	// profile, which cannot undo it); the returned shell keeps its own value.
+	return prefix + "TERMINAL_COMMAND=" + shellescape.Quote(command) + " bash -lic " + shellescape.Quote(claudeUpdaterGuard+" eval \"$TERMINAL_COMMAND\"; unset TERMINAL_COMMAND; exec bash -il")
 }

@@ -55,6 +55,9 @@ var cliChannelBundle = sync.OnceValue(func() []byte {
 // Exit status of the bootstrap when this helper version is not yet installed.
 const cliChannelMissing = 75
 
+// Exit status of cli_channel.py when the guest has no runnable Claude Code.
+const cliChannelClaudeMissing = 77
+
 // cliChannelTimeout bounds each helper install and each channel attempt. A
 // guest answers within a second or two; tests that run the helper on a loaded
 // host interpreter raise it.
@@ -257,6 +260,12 @@ func (s *Server) runCLIChannel(parent context.Context, mode string, input any, o
 	}
 	if exit == 76 { // cli_channel.py could not find Claude while the installer held its lock.
 		return errors.New(claudeInstallPendingMessage)
+	}
+	if exit == cliChannelClaudeMissing {
+		// No installer is running: an interrupted self-update removed the CLI.
+		// Lists keep the saved sessions under this notice (#1490).
+		_ = diagnostics.New(s.profile).Record("warn", "cli-channel", fmt.Sprintf("operation=%s failure=claude_missing", mode))
+		return errors.New(claudeMissingMessage)
 	}
 	if err != nil || json.Unmarshal(result.Bytes(), output) != nil {
 		failure := "guest_response"

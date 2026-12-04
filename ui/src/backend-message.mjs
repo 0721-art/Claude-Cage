@@ -404,6 +404,7 @@ export const backendMessageKeys = [
   "Claude Desktop 尚未启动",
   "Claude Code 正在安装或更新，请等待完成后重试",
   "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+  "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留",
   "至少保留一个 Desktop 实例，不能删除最后一个",
   "默认 Desktop 已删除，请从实例列表打开其他 Desktop",
 ];

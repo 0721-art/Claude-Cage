@@ -2,10 +2,12 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +36,117 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 	b, err = os.ReadFile(filepath.Join(dir, "shell-result"))
 	if err != nil || string(b) != "shell-returned" {
 		t.Fatalf("terminal did not return to shell: %q, %v", b, err)
+	}
+}
+
+// #1490: Claude Code's background updater, interrupted while replacing its
+// executable, left the guest without one. Every launch Cage manages carries
+// the guard, even against a login profile; the shell left afterwards (where a
+// user may run an explicit `claude update`) and ordinary shells keep their own.
+func TestManagedClaudeLaunchesSuppressBackgroundSelfUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guest Bash integration runs on Unix")
+	}
+	const probe = `sh -c 'printf %s "${DISABLE_AUTOUPDATER-unset}"' > launched`
+	const after = "printf %s \"${DISABLE_AUTOUPDATER-unset}\" > shell\nexit\n"
+	for _, tc := range []struct{ name, profile, shell string }{
+		{"unset", "", "unset"},
+		{"profile", "export DISABLE_AUTOUPDATER=0\n", "0"},
+	} {
+		for kind, script := range map[string]func(string) string{
+			"direct": func(work string) string { return terminalScript(work, "claude", probe, "") },
+			"managed": func(work string) string {
+				return managedClaudeTerminalScript(work, probe, "default", "expected", false, "")
+			},
+		} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				home, work := t.TempDir(), t.TempDir()
+				if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(tc.profile), 0600); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command("bash", "-c", script(work))
+				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+				cmd.Stdin = strings.NewReader(after)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				for file, want := range map[string]string{"launched": "1", "shell": tc.shell} {
+					if b, err := os.ReadFile(filepath.Join(work, file)); err != nil || string(b) != want {
+						t.Fatalf("%s saw DISABLE_AUTOUPDATER=%q, want %q: %v", file, b, want, err)
+					}
+				}
+			})
+		}
+	}
+	if strings.Contains(terminalScript("/work", "shell", "claude", ""), "DISABLE_AUTOUPDATER") {
+		t.Fatal("an ordinary shell terminal received the managed updater guard")
+	}
+}
+
+// New, resumed and verification turns from the phone all start through the
+// identity launcher; each carries the guard after the guest login shell.
+func TestMobileLaunchesSuppressBackgroundSelfUpdate(t *testing.T) {
+	official := []string{"env", "ACCOUNT_SUBJECT=" + strings.Repeat("a", 64), "/usr/local/libexec/claude-account", "run", "default"}
+	for _, prefix := range [][]string{{"claude"}, {"ccs", "work"}, official} {
+		for _, args := range [][]string{{"--session-id", "x"}, {"--resume", "x"}, {"--cage-verify", "--resume", "x"}} {
+			got := mobileIdentityCommand(prefix, args)
+			if len(got) < 3 || got[0] != "env" || got[1] != "DISABLE_AUTOUPDATER=1" || !slices.Equal(got[len(got)-len(args):], args) {
+				t.Fatalf("%v %v: %q", prefix, args, got[:min(len(got), 3)])
+			}
+		}
+	}
+	if got := mobileIdentityCommand(official, nil); got[2] != official[1] || !slices.Contains(got, "official") {
+		t.Fatalf("managed identity lost its subject: %q", got[:3])
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	argv := mobileIdentityCommand([]string{"sh", "-c", `printf %s "$DISABLE_AUTOUPDATER"`}, nil)
+	out, err := exec.Command(argv[0], argv[1:]...).Output()
+	if err != nil || string(out) != "1" {
+		t.Fatalf("launched CLI saw %q: %v", out, err)
+	}
+}
+
+// A guest whose executable an interrupted update removed reports that before
+// binding any identity, so the session resumes after reinstalling.
+func TestMobileTurnReportsMissingCLIWithoutBinding(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the identity launcher checks the CLI on its Linux guest")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	// Only the interpreter's directory is searched besides ~/.local/bin.
+	search := filepath.Dir(python)
+	if _, err := os.Stat(filepath.Join(search, "claude")); err == nil {
+		t.Skip("a system-wide claude shares the interpreter's directory")
+	}
+	session := "00000000-0000-4000-8000-000000000000"
+	for _, prefix := range [][]string{{"claude"}, {"env", "ACCOUNT_SUBJECT=" + strings.Repeat("a", 64), "/usr/local/libexec/claude-account", "run", "default"}} {
+		for _, args := range [][]string{{"--setting-sources", "user", "--session-id", session}, {"--setting-sources", "user", "--resume", session}} {
+			home := t.TempDir()
+			// A dangling link is what an interrupted self-update leaves behind.
+			if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(home, "removed-version"), filepath.Join(home, ".local/bin/claude")); err != nil {
+				t.Fatal(err)
+			}
+			argv := mobileIdentityCommand(prefix, args)
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = home
+			cmd.Env = []string{"HOME=" + home, "PATH=" + search}
+			out, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || strings.TrimSpace(string(out)) != `{"type": "system", "subtype": "cage_cli_missing"}` {
+				t.Fatalf("%v %v: %q %v", prefix[0], args, out, err)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".local/share/workbench/mobile-cli-identities")); !os.IsNotExist(err) {
+				t.Fatalf("a missing CLI bound the session identity: %v", err)
+			}
+		}
 	}
 }
 

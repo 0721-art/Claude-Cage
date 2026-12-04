@@ -2836,6 +2836,7 @@
   "Claude Desktop 尚未启动": "Claude Desktop ገና ኣይተጀመረን",
   "Claude Code 正在安装或更新，请等待完成后重试": "Claude Code ይጽዓን ወይ ይሕደስ ኣሎ። ክሳብ ዝውዳእ ተጸበዩ ድሕሪኡ ደጊምኩም ፈትኑ",
   "未找到官方 Claude Code CLI，请先在环境中安装后重试": "ወግዓዊ Claude Code CLI ኣይተረኽበን። ቅድሚ ኹሉ ኣብ ከባቢ ጽዓንዎ ድሕሪኡ ደጊምኩም ፈትኑ",
+  "未找到官方 Claude Code CLI，可能是后台自动更新中断。请在“版本与组件”中点击“更新环境工具”重新安装；会话历史已保留": "ወግዓዊ Claude Code CLI ኣይተረኽበን፤ ኣብ ድሕሪት ዝካየድ ኣውቶማቲክ ምሕዳስ ተቛሪጹ ክኸውን ይኽእል። ኣብ «ስሪትን ኣካላትን» «መሳርሒታት ከባቢ ኣሕድስ» ጠውቑ ዳግማይ ጽዓንዎ፤ ታሪኽ ክፍለ-ግዜታት ተዓቂቡ ኣሎ",
   "Claude Desktop 输入": "እታው Claude Desktop",
   "Clipboard content unavailable": "ትሕዝቶ ክሊፕቦርድ ኣይርከብን",
   "Clipboard files were not read": "ፋይላት ክሊፕቦርድ ኣይተነብቡን",
