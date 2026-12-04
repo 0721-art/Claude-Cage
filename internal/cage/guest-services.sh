@@ -138,10 +138,18 @@ User=cage-browser
 Environment=DISPLAY=:77
 EnvironmentFile=/etc/workbench/environment
 EnvironmentFile=-/etc/workbench/browser.env
+EnvironmentFile=-/etc/workbench/browser-override.env
 ExecStart=/usr/local/libexec/service-log /usr/local/libexec/input-session /usr/bin/node /usr/local/lib/browser-agent.mjs
 LogNamespace=services
 # Let the controller close Chromium and flush its tabs and profile before
 # systemd terminates any remaining child processes.
+# Leave RAM for the display, proxy and guest control services during a
+# renderer leak. The kernel charges all Chromium children to this unit.
+MemoryAccounting=yes
+MemoryHigh=55%
+MemoryMax=70%
+MemorySwapMax=15%
+OOMPolicy=kill
 KillMode=mixed
 Restart=on-failure
 RestartSec=2

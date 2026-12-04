@@ -225,3 +225,14 @@ Cage 不自动读取主机上的 Claude 登录。请在 Cage 终端运行 `claud
 在 [GitHub Issues](https://github.com/Lee-xeo/Claude-Cage/issues) 提供 Cage 版本、操作系统版本、处理器架构、操作步骤、期望结果、实际错误及发生阶段。可以附裁剪后的状态截图或经过检查的诊断包。
 
 不要上传整个 `~/.claude-cage/`、完整代理配置、订阅链接、账户令牌、授权 URL、项目内容或未检查的诊断输出。网络报告可能包含出口 IP，截图也可能包含项目路径，分享前请按需要遮盖。涉及凭据泄露或隔离绕过的问题，请先使用仓库提供的私密安全报告入口。
+
+
+### 自带 Chromium 可执行文件
+
+在 Linux 客体内安装兼容 Chromium 的浏览器后，可在 `/etc/workbench/browser-override.env` 中设置 `CAGE_BROWSER_BINARY=/opt/google/chrome/chrome`。该文件由客体管理员维护。路径须为绝对路径，且 `cage-browser` 用户须能访问并执行目标文件。重启 Cage 环境后，内置浏览器和由它创建的独立会话会使用该文件。路径无效时，浏览器会记录警告并启动发行版提供的 Chromium。移除该设置并重启即可恢复默认。
+
+### 浏览器内存与环境自检
+
+浏览器服务按客体内存的 55% 开始回收，硬上限为 70%。发生服务级 OOM 时，systemd 会终止并重启浏览器服务，可在客体内用 `journalctl -u browser-session.service` 检查重启原因。正在使用的浏览器页面可能需要重新加载。
+
+完整环境自检会实际运行 `claude --version`。如果失败，可从环境工具更新中修复 Claude Code 后重新检查。Windows 桌面安装的命令行入口是安装目录下的 `resources\cage.exe`，可直接通过该文件运行 `agent` 子命令。

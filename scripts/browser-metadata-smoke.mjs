@@ -1,17 +1,20 @@
 // Headless adapter for the production controller. Set CAGE_TEST_BROWSER_PATH
 // to a Chromium executable that supports unpacked extensions. All browser data
 // and the authenticated, private-pipe test controller live in a temporary folder.
+// Pass --identity-only to run the stock HTTP and JavaScript identity comparison.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 assert.ok(process.env.CAGE_TEST_BROWSER_PATH, "Set CAGE_TEST_BROWSER_PATH to a local Chromium executable");
+const runFile = promisify(execFile);
 const executable = resolve(process.env.CAGE_TEST_BROWSER_PATH);
 const directory = await realpath(await mkdtemp(join(tmpdir(), "cage-browser-metadata-")));
 const token = randomBytes(32).toString("hex");
@@ -25,7 +28,17 @@ const icons = http.createServer((req, res) => {
 });
 await new Promise(resolve => icons.listen(0, "127.0.0.1", resolve));
 const iconOrigin = `http://127.0.0.1:${icons.address().port}`;
+const identityRequests = new Map();
 const site = http.createServer((req, res) => {
+  if (req.url === "/__identity-baseline" || req.url === "/__identity-cage") {
+    identityRequests.set(req.url, {
+      userAgent: req.headers["user-agent"],
+      accept: req.headers.accept,
+    });
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end("<!doctype html><title>Browser identity</title>");
+    return;
+  }
   if (req.url === "/favicon.ico") { res.writeHead(404); res.end(); return; }
   res.setHeader("Content-Type", "text/html");
   res.setHeader("Content-Security-Policy", req.url.startsWith("/blocked")
@@ -134,7 +147,7 @@ function checkPNG(icon) {
 try {
   const sourceDirectory = new URL("../internal/cage/", import.meta.url);
   for (const name of await readdir(sourceDirectory))
-    if ((name.startsWith("browser-") && name.endsWith(".mjs")) || name === "native-input.mjs")
+    if (name.endsWith(".mjs") && !name.endsWith(".test.mjs"))
       await cp(new URL(name, sourceDirectory), join(directory, name));
   await cp(new URL("split-extension", sourceDirectory), join(directory, "extension"), { recursive: true });
   const source = await readFile(new URL("browser-agent.mjs", sourceDirectory), "utf8");
@@ -154,14 +167,17 @@ try {
     .replaceAll("/home/cage-browser", directory)
     .replace("/etc/workbench/browser-control.json", join(directory, "control.json"))
     .replace("/usr/local/lib/cage-split", join(directory, "extension"))
-    .replace('spawn(browserBinary, flags', `spawn(${JSON.stringify(executable)}, [...flags, "--use-mock-keychain", "--password-store=basic"]`)
+    .replace("spawn(browserBinary, flags", 'spawn(browserBinary, [...flags, "--password-store=basic", "--use-mock-keychain"]')
     .replace('"--start-fullscreen",', '"--headless=new",')
     .replace(listen, 'server.listen(0, "127.0.0.1", () => console.log("CONTROL_PORT=" + server.address().port));')
     .replace(input, testRoute);
   await writeFile(join(directory, "browser-agent.mjs"), isolated);
   await writeFile(join(directory, "control.json"), JSON.stringify({ token, workspace: directory }));
   await writeFile(join(directory, "homepage.json"), JSON.stringify({ url: origin + "/red" }));
-  agent = spawn(process.execPath, [join(directory, "browser-agent.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
+  agent = spawn(process.execPath, [join(directory, "browser-agent.mjs")], {
+    env: { ...process.env, CAGE_BROWSER_BINARY: executable },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let output = "";
   agent.stdout.on("data", chunk => {
     output += chunk;
@@ -172,6 +188,38 @@ try {
   await waitFor(() => control, "control listener");
   await waitFor(async () => (await fetch(control + "/health", { headers: { Authorization: `Bearer ${token}` } })).ok, "browser readiness");
   await listenEvents();
+  if (!process.argv.includes("--identity-only")) await verifyMetadata();
+  await runFile(executable, [
+    "--headless=new",
+    "--disable-background-networking",
+    "--no-first-run",
+    "--user-data-dir=" + join(directory, "stock-profile"),
+    "--dump-dom",
+    origin + "/__identity-baseline",
+  ], { timeout: 15000 });
+  const identityTab = await api("/new", { url: origin + "/__identity-cage" });
+  const identity = await waitFor(() => identityRequests.get("/__identity-cage"), "browser identity request");
+  const baseline = identityRequests.get("/__identity-baseline");
+  assert.ok(baseline?.userAgent && baseline.accept, "stock Chromium sent navigation headers");
+  assert.deepEqual(identity, baseline);
+  assert.equal(await evaluate(identityTab.id, "navigator.userAgent"), identity.userAgent);
+  await api("/close", { id: identityTab.id });
+  console.log("PASS: built-in Chromium retains the stock User-Agent and Accept headers");
+} finally {
+  streamController.abort();
+  await streamTask;
+  if (agent && agent.exitCode === null) {
+    const exited = once(agent, "exit");
+    agent.kill("SIGTERM");
+    const force = setTimeout(() => agent.kill("SIGKILL"), 5000);
+    await exited;
+    clearTimeout(force);
+  }
+  await Promise.all([new Promise(resolve => site.close(resolve)), new Promise(resolve => icons.close(resolve))]);
+  await rm(directory, { recursive: true, force: true });
+}
+
+async function verifyMetadata() {
   const initial = await waitFor(() => snapshot?.tabs.find(item => item.url === origin + "/red" && item.favicon), "initial favicon via production SSE");
   const id = initial.id, red = initial.favicon;
   checkPNG(red);
@@ -281,17 +329,6 @@ try {
     reconnectController.abort();
     await reader.cancel().catch(() => {});
   }
+
   console.log("PASS: production controller headless adapter, initial/REST/SSE favicons, navigation, SPA, dynamic icons, native CSP, failed-load recovery, hidden extension target, copy APIs, selected-text copy and real cross-site OOPIF clipboard SSE");
-} finally {
-  streamController.abort();
-  await streamTask;
-  if (agent && agent.exitCode === null) {
-    const exited = once(agent, "exit");
-    agent.kill("SIGTERM");
-    const force = setTimeout(() => agent.kill("SIGKILL"), 5000);
-    await exited;
-    clearTimeout(force);
-  }
-  await Promise.all([new Promise(resolve => site.close(resolve)), new Promise(resolve => icons.close(resolve))]);
-  await rm(directory, { recursive: true, force: true });
 }

@@ -370,18 +370,8 @@ export class PhoneBrowser {
       await pipe.send("Target.setDiscoverTargets", { discover: true });
       await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
       await s.send("Page.enable");
-      if (!display) {
-        // Headless fallback only: remove HeadlessChrome from UA while keeping desktop Client Hints coherent.
-        const { userAgent } = await pipe.send("Browser.getVersion");
-        if (typeof userAgent === "string" && userAgent.includes("HeadlessChrome/")) {
-          const platform = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
-          const architecture = process.arch === "arm64" ? "arm" : "x86";
-          await s.send("Emulation.setUserAgentOverride", {
-            userAgent: userAgent.replace(/HeadlessChrome\//g, "Chrome/"),
-            userAgentMetadata: { platform, platformVersion: "", architecture, model: "", mobile: false, formFactors: ["Desktop"] },
-          });
-        }
-      }
+      // Let Chromium supply the complete HTTP and JavaScript UA metadata.
+      // A partial CDP override discards native Client Hints.
       await s.send("Page.setInterceptFileChooserDialog", { enabled: true });
       await this.resize(s, size);
       if (url) await s.send("Page.navigate", { url });

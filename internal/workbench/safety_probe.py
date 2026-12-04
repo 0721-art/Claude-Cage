@@ -145,6 +145,18 @@ if args["stage"] in ("boundary", "environment"):
     result.update(timezone_observation(args.get("timezone", "")))
 
 if args["stage"] == "boundary":
+    # A partial npm installation can leave a working shim with no native CLI.
+    # Run the installed tool as the guest user, before enabling outbound access.
+    cli_env = dict(os.environ, DISABLE_AUTOUPDATER="1")
+    cli_env["PATH"] = str(Path.home() / ".local/bin") + os.pathsep + cli_env.get("PATH", "")
+    try:
+        version = subprocess.run(["claude", "--version"], env=cli_env,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=5)
+        result["claude_cli_ready"] = version.returncode == 0 and bool(version.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        result["claude_cli_ready"] = False
+
     result["public_connected"] = connected(("1.1.1.1", 443))
     result["management_connected"] = connected((args["management_host"], args["control_port"]))
     result["link_local_connected"] = connected(("169.254.169.254", 80))

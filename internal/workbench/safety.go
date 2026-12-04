@@ -56,6 +56,7 @@ type guestObservation struct {
 	LCAll               string             `json:"lc_all"`
 	SystemTimezone      string             `json:"system_timezone"`
 	LocaleValid         bool               `json:"locale_valid"`
+	ClaudeCLIReady      bool               `json:"claude_cli_ready"`
 	LocaltimeTarget     string             `json:"localtime_target,omitempty"`
 	UTCOffsetExpected   *int               `json:"utc_offset_expected,omitempty"`
 	UTCOffsetActual     *int               `json:"utc_offset_actual,omitempty"`
@@ -987,6 +988,8 @@ func (s *Server) runSafetyCheck() (returned error) {
 	for _, item := range [][2]string{{"egress_policy", "环境外出站约束"}, {"proxy_transport", "终端检测通道"}, {"dns_transport", "DNS 与解析约束"}, {"guest_settings", "系统时区与语言"}, {"browser_settings", "浏览器时区与语言"}, {"filesystem_boundary", "共享文件与宿主私有目录"}, {"management_boundary", "宿主管理接口"}, {"fail_closed", "代理故障关闭"}, {"udp_policy", "UDP 出站约束"}, {"ipv6_policy", "IPv6 出站约束"}, {"exit_consistency", "出口符合已保存规则"}} {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: item[0], Title: item[1], Critical: true, State: cage.CheckUnknown, Evidence: "尚未取得证据", Remedy: "完成检测后查看结果；未知项目不会自动通过", CheckedAt: report.CreatedAt})
 	}
+	// Tool readiness is reported independently of the network safety gate.
+	report.Checks = append(report.Checks, cage.SafetyCheck{ID: "guest_claude_cli", Title: "环境内的 Claude Code", State: cage.CheckUnknown, Evidence: "未能检查 Claude Code", Remedy: "从环境工具更新中修复 Claude Code，然后重新自检", CheckedAt: report.CreatedAt})
 	set := func(id string, result cage.CheckState, evidence, remedy string) {
 		for i := range report.Checks {
 			if report.Checks[i].ID == id {
@@ -1044,6 +1047,11 @@ func (s *Server) runSafetyCheck() (returned error) {
 		return cage.ErrObservationSuperseded
 	}
 	if boundaryErr == nil {
+		if boundary.ClaudeCLIReady {
+			set("guest_claude_cli", cage.CheckPassed, "Claude Code 版本命令执行成功", "")
+		} else {
+			set("guest_claude_cli", cage.CheckFailed, "Claude Code 版本命令无法运行", "从环境工具更新中修复 Claude Code，然后重新自检")
+		}
 		if guestSettingsMatch(boundary, cfg) {
 			set("guest_settings", cage.CheckPassed, "客机进程与系统的时区和语言读回结果符合已应用配置；进程与系统时区文件的实际 UTC 偏移均符合已应用时区", "")
 		} else {
