@@ -371,7 +371,10 @@ test('same-version unsigned Windows uses the version release and preserves the s
   assert.ok(!releaseMetadata(release, sums(fixture())).windowsPreview);
 });
 
-test('macOS verification checks all owned archives without requiring other-platform source files', () => {
+test('macOS verification checks all owned archives without requiring other-platform source files', {
+  // This shell integration test uses a POSIX PATH and an executable codesign stub.
+  skip: process.platform === 'win32' && 'requires a POSIX shell environment',
+}, () => {
   const directory = mkdtempSync(join(tmpdir(), 'cage-release-check-'));
   const script = new URL('../../scripts/verify-macos-release.sh', import.meta.url);
   const nativeReached = join(directory, 'native-check-reached');
@@ -388,7 +391,9 @@ test('macOS verification checks all owned archives without requiring other-platf
     return spawnSync('bash', [fileURLToPath(script), directory], { encoding: 'utf8', env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, CAGE_TEST_NATIVE_MARKER: nativeReached } });
   };
   try {
-    assert.equal(run(valid + extra).status, 42, 'unrelated release assets blocked macOS checksum verification');
+    const checked = run(valid + extra);
+    assert.equal(checked.status, 42, checked.error?.message || checked.stderr ||
+      'unrelated release assets blocked macOS checksum verification');
     assert.ok(existsSync(nativeReached));
     const missingSource = valid.split('\n').filter(line => !line.includes(owned[1])).join('\n');
     for (const invalid of [extra, valid + valid, missingSource, valid.replace(/^[a-f0-9]{64}/, '0'.repeat(64))]) {
