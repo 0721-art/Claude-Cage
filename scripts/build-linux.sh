@@ -31,6 +31,12 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
 install -m 755 _output/bin/cage "$app/cage"
 # The default amd64 deployment kit embeds its own Lima guest agent.
 if [[ "$arch" == arm64 && "${CAGE_CLOUD_KIT_ARCHES:-amd64}" != arm64 && -z "${CAGE_CLOUD_KIT:-}" ]]; then
+  # Keep a second native build from embedding an extra amd64 helper left by
+  # this step. Preserve helpers that were already present in the checkout.
+  cloud_agent=internal/limaembed/assets/lima-guestagent.Linux-x86_64
+  if [[ ! -e "$cloud_agent" && ! -e "$cloud_agent.gz" ]]; then
+    trap 'rm -rf "$stage"; rm -f "$cloud_agent" "$cloud_agent.gz"' EXIT
+  fi
   make assets GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 fi
 node scripts/bundle-cloud-kit.mjs "$app"
