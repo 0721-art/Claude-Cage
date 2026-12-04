@@ -28,8 +28,9 @@ function Signature([string]$p) {
 }
 function Run-Installer([string]$p,[bool]$update) {
   $argsList = @('/S','/DESKTOPSHORTCUT=0','/STARTMENUSHORTCUT=0')
-  if ($update) { $argsList += '/UPDATE' }
-  $argsList += "/D=$target"
+  # The first install chooses a non-default path. A user launching the repair
+  # installer then inherits that registered path, without the updater switch.
+  if (!$update) { $argsList += "/D=$target" }
   $process = Start-Process -FilePath $p -ArgumentList $argsList -PassThru
   if (!$process.WaitForExit(300000)) { throw 'Installation timed out' }
   if ($process.ExitCode -ne 0) { throw "Installation exited $($process.ExitCode)" }
@@ -127,12 +128,18 @@ $bytes = [byte[]]::new(4MB)
 [IO.File]::WriteAllBytes($raw,$bytes)
 & $qemu convert -f raw -O qcow2 $raw $disk; Assert-Exit 'Create old disk with released QEMU'
 & $bin stop; Assert-Exit 'Stop old installation'
+$inPlace = Join-Path $target 'CageData/upgrade-fixture/note.txt'
+$null = New-Item -Force -ItemType Directory -Path (Split-Path $inPlace -Parent)
+[IO.File]::WriteAllText($inPlace,'User-owned data under the install folder')
+$inPlaceHash = Hash $inPlace
+$inPlaceId = File-Id $inPlace
 $configBefore = Hash $env:CLAUDE_CAGE_CONFIG
 $projectBefore = Hash $note
 $diskBefore = Hash $disk
 $idBefore = File-Id $disk
 $rawBefore = Hash $raw
 $newExit = Run-Installer $new $true
+if ((Hash $inPlace) -ne $inPlaceHash -or (File-Id $inPlace) -ne $inPlaceId) { throw 'Installer did not preserve in-place CageData' }
 $configAfter = Hash $env:CLAUDE_CAGE_CONFIG
 $projectAfter = Hash $note
 $diskAfter = Hash $disk
@@ -160,7 +167,7 @@ $r = [ordered]@{
   result='passed';kind='GitHub-hosted Windows Server 2025 x64';guestBootTested=$false;qaRun=$env:GITHUB_RUN_ID;signingRun=$env:SIGNING_RUN;commit=$env:CANDIDATE_SOURCE
   previousVersion=$oldVersion;installedVersion=$newVersion;installationDirectory=$target;registeredDirectory=$true;oldInstallerExitCode=$oldExit;newInstallerExitCode=$newExit
   oldSigningRun='47159480000';oldSource=$oldMeta.commitSha;oldInstaller=$oldSignature;newInstaller=$newSignature;oldFrontend=$oldFrontend;oldBackend=$oldBackend;backendBinaryReplaced=$true;nativeBinaryReplaced=$true;verifiedPatchedCleanupInInstalledBackend=$true;installedFrontend=$frontend;installedBackend=$backend
-  originalAccountUnlockedWithOriginalPassword=$true;oldConfigSHA256=$configBefore;newConfigSHA256=$configAfter;projectSHA256=$projectAfter;storageChoiceRetained=$true
+  installerMode='manual launch, silent UI, inherited registered location, no /UPDATE or /D on second install';retainedInstallFolderDataSHA256=$inPlaceHash;retainedInstallFolderDataNtfsId=$inPlaceId;originalAccountUnlockedWithOriginalPassword=$true;oldConfigSHA256=$configBefore;newConfigSHA256=$configAfter;projectSHA256=$projectAfter;storageChoiceRetained=$true
   qcow2FileSHA256Before=$diskBefore;qcow2FileSHA256After=$diskAfter;ntfsIdBefore=$idBefore;ntfsIdAfter=$idAfter;diskPayloadSHA256=$rawBefore;decodedDiskPayloadMatches=$true
   stopsSuccessful=$true;packagedAssetsVerified=$true;timeUTC=(Get-Date).ToUniversalTime().ToString('o')
 }
