@@ -20,6 +20,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestagent/api"
 	"github.com/lima-vm/lima/v2/pkg/hostagent/events"
+	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/durable"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -110,6 +112,9 @@ func TestCageDebianMirrors(t *testing.T) {
 	if *instance.Config.User.Name != "cage" || *instance.Config.User.Home != "/home/cage" {
 		t.Fatal("recreating a base for a legacy environment changed its Linux account")
 	}
+	if display := *instance.Config.Video.Display; display != "none" {
+		t.Fatalf("default profile selected display %q", display)
+	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(config), "guest-profile.json")); !os.IsNotExist(err) {
 		t.Fatalf("base creation must not assign a new profile to a legacy environment: %v", err)
 	}
@@ -136,6 +141,59 @@ func TestCageDebianMirrors(t *testing.T) {
 			if !strings.HasPrefix(images[i].Location, base) || images[i].Digest != images[2].Digest || images[i].Digest.Validate() != nil {
 				t.Fatalf("unexpected image or missing pin: %+v", images[i])
 			}
+		}
+	}
+	t.Run("VirGL", func(t *testing.T) {
+		if runtime.GOOS != "linux" || CheckVirGLHost() != nil {
+			t.Skip("VirGL configuration needs a Linux host with an accessible render node")
+		}
+		if _, err := guestprofile.Create(filepath.Dir(config), guestprofile.Options{GPUBackend: "virgl"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Create(ctx, "virgl", "template:debian-13", Settings{Mounts: &none}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		virgl, err := l.inspect(ctx, "virgl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *virgl.Config.VMType != limatype.QEMU || *virgl.Config.Video.Display != "egl-headless" {
+			t.Fatalf("VirGL configured %s with display %q", *virgl.Config.VMType, *virgl.Config.Video.Display)
+		}
+		if !reflect.DeepEqual(virgl.Config.Images, instance.Config.Images) {
+			t.Fatal("VirGL changed the default Debian image selection")
+		}
+	})
+}
+
+func TestCageVenusDebianMirrors(t *testing.T) {
+	newTestLima(t)
+	ctx := context.Background()
+	tmpl, err := limatmpl.Read(ctx, "venus-test", "template:debian-13")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tmpl.Embed(ctx, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmpl.Unmarshal(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := cageDebianImages(tmpl.Config.Images, "generic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var images []limatype.Image
+	if err := json.Unmarshal(data, &images); err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 3 {
+		t.Fatalf("expected three mirrors, got %d", len(images))
+	}
+	for _, image := range images {
+		if image.Arch != limatype.X8664 || image.Variant != "generic" ||
+			!strings.Contains(image.Location, "debian-13-generic-amd64-") || image.Digest != images[0].Digest {
+			t.Fatalf("unexpected pinned image %+v", image)
 		}
 	}
 }

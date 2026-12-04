@@ -90,6 +90,9 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options) error {
 		if options.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
 			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机")
 		}
+		if options.GPUBackend == "venus" && containerenv.Configured(s.profile) {
+			return errors.New("Venus 目前仅支持 Linux 主机上的 QEMU 客机")
+		}
 	}
 	p, err := guestprofile.Load(s.profile)
 	if err != nil {
@@ -119,6 +122,11 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options) error {
 		o = *options
 		if o.GPUBackend == "virgl" {
 			if err := vm.CheckVirGLHost(); err != nil {
+				return err
+			}
+		}
+		if o.GPUBackend == "venus" {
+			if err := vm.CheckVenusHost(s.operationContext()); err != nil {
 				return err
 			}
 		}

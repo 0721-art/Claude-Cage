@@ -55,6 +55,10 @@ func (p *Profile) Linux(script string) string {
 			script = strings.Replace(script, marker, p.virGLSetup()+"\n"+marker, 1)
 		}
 	}
+	if p.GPUBackend == "venus" && !strings.Contains(script, "# CAGE_VENUS_SETUP") {
+		marker := "# New website passwords belong to the host vault. Keep existing browser data."
+		script = strings.Replace(script, marker, p.venusSetup()+"\n"+marker, 1)
+	}
 	manifestName, _ := json.Marshal(p.ExtensionName)
 	script = strings.ReplaceAll(script, `"name": "Cage browser panes"`, `"name": `+string(manifestName))
 	// The unpacked extension ID is derived from its path. Give each new
@@ -91,6 +95,39 @@ sudo usermod -a -G "$cage_render_group" ` + p.Username + `
 sudo usermod -a -G "$cage_render_group" ` + p.BrowserUsername + `
 sudo -u ` + p.BrowserUsername + ` test -r /dev/dri/renderD128
 sudo -u ` + p.BrowserUsername + ` test -w /dev/dri/renderD128
+`
+}
+
+func (p *Profile) venusSetup() string {
+	return `# CAGE_VENUS_SETUP
+sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+cage_venus_icd=/usr/share/vulkan/icd.d/virtio_icd.json
+test -r "$cage_venus_icd" || { echo 'The guest Mesa Venus driver is unavailable.' >&2; exit 1; }
+sudo udevadm settle --timeout=10
+cage_render_node=
+for cage_node in /dev/dri/renderD*; do
+  test -c "$cage_node" || continue
+  cage_drm_device=$(readlink -e "/sys/class/drm/${cage_node##*/}/device") || continue
+  # The DRM device can be registered on the parent of the Virtio GPU.
+  for cage_gpu in /sys/bus/virtio/drivers/virtio_gpu/virtio*; do
+    cage_gpu_device=$(readlink -e "$cage_gpu") || continue
+    if [ "$cage_drm_device" = "$cage_gpu_device" ] || [ "$cage_drm_device" = "${cage_gpu_device%/*}" ]; then
+      cage_render_node=$cage_node
+      break 2
+    fi
+  done
+done
+test -n "$cage_render_node" || { echo 'The guest virtio-gpu render node is unavailable.' >&2; exit 1; }
+cage_render_group=$(stat -c %G "$cage_render_node")
+test "$cage_render_group" = render || { echo 'The guest virtio-gpu render node needs the render group.' >&2; exit 1; }
+sudo usermod -a -G "$cage_render_group" ` + p.Username + `
+cage_venus_info=$(sudo -u ` + p.Username + ` env -u VK_ICD_FILENAMES LC_ALL=C VK_DRIVER_FILES="$cage_venus_icd" timeout 20s vulkaninfo --summary) || {
+  echo 'The guest could not query the Venus Vulkan device.' >&2; exit 1;
+}
+if ! printf '%s\n' "$cage_venus_info" | grep -q 'DRIVER_ID_MESA_VENUS' ||
+   ! printf '%s\n' "$cage_venus_info" | grep -Eq 'PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU'; then
+  echo 'The guest did not report a hardware Venus Vulkan device.' >&2; exit 1
+fi
 `
 }
 

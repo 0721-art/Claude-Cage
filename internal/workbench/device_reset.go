@@ -528,6 +528,10 @@ func (s *Server) deviceResetPreviewHandler(w http.ResponseWriter, r *http.Reques
 		requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机"))
 		return
 	}
+	if options.GPUBackend == "venus" {
+		requestError(w, errors.New("Venus 目前仅支持新建独立环境"))
+		return
+	}
 	p, err := guestprofile.New(options)
 	if err != nil {
 		requestError(w, err)
@@ -599,6 +603,10 @@ func (s *Server) deviceResetExecuteHandler(w http.ResponseWriter, r *http.Reques
 		}
 		if customOpts.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
 			requestError(w, errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机"))
+			return
+		}
+		if customOpts.GPUBackend == "venus" {
+			requestError(w, errors.New("Venus 目前仅支持新建独立环境"))
 			return
 		}
 	}

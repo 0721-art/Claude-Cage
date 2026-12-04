@@ -495,6 +495,18 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	if err != nil {
 		return "", nil, err
 	}
+	venus := *y.Video.Display == VenusDisplay
+	var venusNode string
+	var guestPAT bool
+	if venus {
+		if *y.OS != limatype.LINUX || len(args) != 0 {
+			return "", nil, errors.New("Venus requires a Linux guest and a QEMU executable without argument overrides")
+		}
+		venusNode, guestPAT, err = checkVenusHost(ctx, exe, *y.Arch)
+		if err != nil {
+			return "", nil, err
+		}
+	}
 
 	features, err := inspectFeatures(ctx, exe, qemuMachine(*y.Arch))
 	if err != nil {
@@ -542,7 +554,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		args = append(args, "-device", virtioBalloonDeviceArg)
 	}
 
-	if *y.MountType == limatype.VIRTIOFS {
+	if *y.MountType == limatype.VIRTIOFS && !venus {
 		args = appendArgsIfNoConflict(args, "-object",
 			fmt.Sprintf("memory-backend-file,id=virtiofs-shm,size=%s,mem-path=/dev/shm,share=on", strconv.Itoa(int(memBytes))))
 		args = appendArgsIfNoConflict(args, "-numa", "node,memdev=virtiofs-shm")
@@ -590,7 +602,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 			args = append(args, "-global", "ICH9-LPC.disable_s3=1")
 			args = append(args, "-global", "ICH9-LPC.disable_s4=1")
 		default:
-			args = appendQ35Machine(args, accel)
+			if venus {
+				args = append(args, venusMachineArgs(guestPAT, memBytes)...)
+			} else {
+				args = appendQ35Machine(args, accel)
+			}
 		}
 	case limatype.AARCH64:
 		machine := "virt,accel=" + accel
@@ -952,6 +968,9 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	}
 	if *y.Video.Display != "" {
 		display := *y.Video.Display
+		if venus {
+			display = venusDisplayArg(venusNode)
+		}
 		if display == "vnc" {
 			display += "=" + *y.Video.VNC.Display
 			display += ",password=on"
@@ -962,7 +981,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	}
 
 	if *y.Video.Display != "none" {
-		args = append(args, "-device", graphicsDevice(string(*y.Arch), *y.OS == limatype.WINDOWS, *y.Video.Display == "egl-headless"))
+		if venus {
+			args = append(args, "-vga", "none", "-device", venusDevice)
+		} else {
+			args = append(args, "-device", graphicsDevice(string(*y.Arch), *y.OS == limatype.WINDOWS, *y.Video.Display == "egl-headless"))
+		}
 		args = append(args, "-device", "virtio-keyboard-pci")
 		args = append(args, "-device", "virtio-"+input+"-pci")
 	} else {

@@ -88,6 +88,50 @@ func TestLegacyProfileWithoutNewFields(t *testing.T) {
 	}
 }
 
+func TestVenusIsOptInForLinux(t *testing.T) {
+	options := Options{GPUBackend: "venus", Username: "renderuser"}
+	if err := options.ValidatePlatform("linux"); err != nil {
+		t.Fatal(err)
+	}
+	for _, platform := range []string{"windows", "darwin"} {
+		if options.ValidatePlatform(platform) == nil {
+			t.Fatalf("accepted Venus on %s", platform)
+		}
+	}
+	profile, err := New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const setup = "/usr/bin/Xtigervnc :77 -geometry 2880x1800\n" +
+		"# New website passwords belong to the host vault. Keep existing browser data."
+	script := profile.Linux(setup)
+	for _, want := range []string{"# CAGE_VENUS_SETUP", "/usr/share/vulkan/icd.d/virtio_icd.json", "DRIVER_ID_MESA_VENUS", "sudo -u renderuser"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("missing %q in opt-in provisioning", want)
+		}
+	}
+	if profile.Linux(script) != script {
+		t.Fatal("Venus provisioning changed when rendered again")
+	}
+	for _, tc := range []struct {
+		backend string
+		virgl   bool
+	}{{"", false}, {"default", false}, {"virgl", true}} {
+		other, err := New(Options{GPUBackend: tc.backend})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered := other.Linux(setup)
+		if strings.Contains(rendered, "# CAGE_VENUS_SETUP") {
+			t.Errorf("added Venus provisioning for %q", tc.backend)
+		}
+		if strings.Contains(rendered, "# CAGE_VIRGL_SETUP") != tc.virgl ||
+			strings.Contains(rendered, "-rendernode /dev/dri/renderD128") != tc.virgl {
+			t.Errorf("wrong VirGL provisioning for %q", tc.backend)
+		}
+	}
+}
+
 func TestReservedImageHomesAreRejected(t *testing.T) {
 	for _, home := range []string{"/home/cage", "/home/cage-browser"} {
 		if _, err := New(Options{WorkHome: home}); err == nil {

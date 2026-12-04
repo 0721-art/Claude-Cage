@@ -27,6 +27,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/instance"
@@ -404,6 +405,7 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				return err
 			}
 			profile := cfg.GuestProfile
+			debianVariant := "genericcloud"
 			if profile != nil && profile.GPUBackend == "virgl" {
 				if runtime.GOOS != "linux" || tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
 					return errors.New("VirGL requires a Linux host and Linux QEMU guest")
@@ -413,11 +415,28 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				}
 				e = append(e, `.vmType = "qemu"`, `.video.display = "egl-headless"`)
 			}
+			if profile != nil && profile.GPUBackend == "venus" {
+				if template != "template:debian-13" {
+					return errors.New("Venus currently requires the Debian 13 template with the full Linux kernel")
+				}
+				if tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
+					return errors.New("Venus requires a Linux QEMU guest")
+				}
+				arch := limatype.X8664
+				if tmpl.Config.Arch != nil {
+					arch = *tmpl.Config.Arch
+				}
+				if err := qemu.CheckVenusHost(ctx, arch); err != nil {
+					return err
+				}
+				e = append(e, `.vmType = "qemu"`, `.video.display = `+strconv.Quote(qemu.VenusDisplay))
+				debianVariant = "generic"
+			}
 			if profile != nil {
 				identity.Hostname = profile.Hostname
 			}
 			if template == "template:debian-13" {
-				images, err := cageDebianImages(tmpl.Config.Images)
+				images, err := cageDebianImages(tmpl.Config.Images, debianVariant)
 				if err != nil {
 					return err
 				}
@@ -454,12 +473,12 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 
 // All three locations must supply the exact release pinned by the embedded
 // template. In particular, never accept an unpinned daily image on fallback.
-func cageDebianImages(images []limatype.Image) ([]byte, error) {
+func cageDebianImages(images []limatype.Image, variant string) ([]byte, error) {
 	upstream := debianImageMirrors[0].base
 	var candidates []limatype.Image
 	for _, img := range images {
 		suffix, ok := strings.CutPrefix(img.Location, upstream)
-		if !ok || img.Variant != "genericcloud" || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
+		if !ok || img.Variant != variant || (variant == "generic" && img.Arch != limatype.X8664) || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
 			continue
 		}
 		for _, mirror := range debianImageMirrors {
@@ -469,7 +488,7 @@ func cageDebianImages(images []limatype.Image) ([]byte, error) {
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("embedded Debian template contains no pinned cloud image")
+		return nil, fmt.Errorf("embedded Debian template contains no pinned %s image", variant)
 	}
 	return json.Marshal(candidates)
 }
