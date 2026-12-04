@@ -603,7 +603,7 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 
 func (s *Server) stopDesktopInstance(ctx context.Context, id string) error {
 	if id == "default" {
-		_, err := s.guest(ctx, "sudo systemctl stop desktop-session.service")
+		_, err := s.guest(ctx, stopDefaultDesktop)
 		return err
 	}
 	return s.changeAccountDesktop(ctx, id, claudeAccount{}, "stop")
