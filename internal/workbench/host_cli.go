@@ -35,6 +35,10 @@ type hostCLIRequest struct {
 	Directory  string
 	TTY        bool
 	Cols, Rows uint16
+	// CloseOnDisconnect ends this request's own interactive PTY when its host
+	// client goes away. Without it the session stays reconnectable from the
+	// workbench. Omitted when false so default requests are unchanged.
+	CloseOnDisconnect bool `json:",omitempty"`
 }
 
 type hostCLIEvent struct {
@@ -457,7 +461,7 @@ func (s *Server) hostCLIRun(ctx context.Context, c *hostCLIConn, in hostCLIReque
 		return err
 	}
 	if p.session != nil {
-		return serveHostCLITerminal(ctx, c, p.session)
+		return serveHostCLITerminal(ctx, c, p.session, in.CloseOnDisconnect)
 	}
 	cmd, stdin, use := p.cmd, p.stdin, p.use
 	defer s.releaseCLIProcess(use)
@@ -522,8 +526,21 @@ func (s *Server) hostCLIRun(ctx context.Context, c *hostCLIConn, in hostCLIReque
 	return result
 }
 
-func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSession) error {
+func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSession, closeOnDisconnect bool) error {
 	defer func() { t.mu.Lock(); t.hostInput = false; t.mu.Unlock() }()
+	// keep marks a detach the server chose while the client was still there;
+	// its session stays available to the workbench as the error message says.
+	keep := false
+	if closeOnDisconnect {
+		// This client owns the PTY it started. Stopping it leaves the session
+		// listed with its output history, and touches no other terminal. After
+		// the guest has exited this is a no-op.
+		defer func() {
+			if !keep {
+				t.stopPTY()
+			}
+		}()
+	}
 	sub := t.subscribe()
 	defer sub.Close()
 	if err := c.event(hostCLIEvent{Type: "terminal"}); err != nil {
@@ -537,6 +554,9 @@ func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSessio
 		}
 	}
 	inputClosed := make(chan struct{})
+	// Written before inputClosed closes: the PTY, not the client, stopped
+	// taking input. A client read error or its eof event leaves this false.
+	inputStalled := false
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
 		cancel()
@@ -552,6 +572,7 @@ func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSessio
 			}
 			if kind == websocket.BinaryMessage {
 				if err = t.enqueueInputWait(ctx, string(data), terminalInputWait); err != nil {
+					inputStalled = true
 					return
 				}
 			} else {
@@ -561,6 +582,7 @@ func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSessio
 				}
 				if e.Type == "resize" && hostCLISize(e.Cols, e.Rows) {
 					if t.file.Resize(e.Cols, e.Rows) != nil {
+						inputStalled = true
 						return
 					}
 				}
@@ -575,6 +597,7 @@ func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSessio
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-inputClosed:
+			keep = inputStalled
 			return nil
 		case data, ok := <-sub.Output:
 			if !ok {
@@ -582,6 +605,7 @@ func serveHostCLITerminal(ctx context.Context, c *hostCLIConn, t *terminalSessio
 				closed := t.closed
 				t.mu.Unlock()
 				if !closed {
+					keep = true
 					return errors.New("终端输出未能及时接收，可从工作台接回会话")
 				}
 				select {

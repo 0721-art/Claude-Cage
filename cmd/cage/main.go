@@ -41,6 +41,9 @@ cage               Show this command overview
 cage claude [args...]   Run Claude Code with the default account in the current
                    project. Pass Claude prompts, options and subcommands directly.
                    git diff | cage claude -p "Review this diff" --output-format json
+                   --cage-close-on-disconnect, given first, ends this interactive
+                   session when the terminal disconnects instead of keeping it
+                   for the workbench
 cage <name> [args...]   Use the named Cage account for this invocation.
                    Example: cage sarah -p "Review this project"
                    Project invocations share the current folder automatically.
@@ -254,16 +257,18 @@ func run() int {
 	if namedAccount || slices.Contains([]string{"claude", "account", "start", "up", "status", "restart", "login"}, args[0]) || args[0] == "stop" && len(args) == 1 {
 		action := args[0]
 		parameters := args[1:]
+		var options workbench.HostCLIOptions
 		if namedAccount {
 			action, parameters = "run-by-name", args
 		} else if action == "claude" {
 			action = "run"
+			options, parameters = claudeHostOptions(parameters)
 		} else if action != "account" && action != "start" && action != "login" && len(args) != 1 {
 			return fail(fmt.Errorf("usage: cage %s", action))
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		code, err := workbench.HostCLI(ctx, path, action, parameters, os.Stdin, os.Stdout, os.Stderr)
+		code, err := workbench.HostCLIWithOptions(ctx, path, action, parameters, options, os.Stdin, os.Stdout, os.Stderr)
 		if err != nil {
 			if ctx.Err() != nil {
 				return 130
