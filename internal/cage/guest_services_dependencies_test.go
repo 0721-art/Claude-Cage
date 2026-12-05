@@ -53,7 +53,7 @@ func TestGuestServicesInstallAccountBrowserKeyringTools(t *testing.T) {
 			step := guestServices[start : start+end+4]
 			step = strings.ReplaceAll(step, "/usr/sbin/iptables", filepath.Join(bin, "iptables"))
 			step = strings.ReplaceAll(step, "/usr/bin/python3", filepath.Join(bin, "python3"))
-			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+step)
+			cmd := exec.Command(bash, "-c", "set -euo pipefail\n"+guestTools+"\n"+step)
 			// Only the stand-ins are on PATH, so the host's own tools do not count.
 			cmd.Env = []string{"PATH=" + bin, "FIXTURE=" + bin}
 			if out, err := cmd.CombinedOutput(); err != nil {
