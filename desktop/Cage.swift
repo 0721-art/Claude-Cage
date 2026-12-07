@@ -407,13 +407,8 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         guard UUID(uuidString: id) != nil else { reply(nil,"下载标识无效"); return }
         fileCommand(["browser-file", "--json", "--connection", connection, operation, id] + (path.map { [$0] } ?? []), reply: reply)
     }
-    // Word processors and spreadsheets publish a rendered preview (PDF or a
-    // bitmap) next to the text they copied. Such a copy is text: sharing the
-    // preview would replace the text with a picture on both sides.
     private func clipboardText(_ board: NSPasteboard) -> String? {
-        guard let text = board.string(forType: .string), !text.isEmpty, let types = board.types else { return nil }
-        if types.contains(.rtf) || types.contains(.rtfd) { return text }
-        return types.contains { UTType($0.rawValue)?.conforms(to: .image) == true } ? nil : text
+        CageSharedClipboard.text(board)
     }
     private func clipboardCacheCommand(_ action: String, id: String = "", reply: @escaping (Any?, String?) -> Void) {
         guard let data = try? JSONSerialization.data(withJSONObject: ["action": action, "cache_id": id]),
@@ -686,7 +681,11 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     let image = NSImage(size:bitmap.size); image.addRepresentation(bitmap)
                     board.clearContents(); written = board.writeObjects([image])
                 } else if let text = body["text"] as? String, text.utf8.count <= 2 * 1024 * 1024 {
-                    board.clearContents(); written = board.setString(text,forType:.string)
+                    if CageSharedClipboard.shouldPreserveHostRichText(board, incomingText: text) {
+                        written = true
+                    } else {
+                        board.clearContents(); written = board.setString(text,forType:.string)
+                    }
                 } else { replyHandler(nil,"剪贴板内容格式或大小无效"); return }
                 guard written else { replyHandler(nil,"剪贴板写入失败"); return }
                 if !cache.isEmpty { self.clipboardCacheCommand("publish", id: cache) { _, _ in } }

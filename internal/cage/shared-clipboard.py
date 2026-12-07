@@ -310,7 +310,13 @@ def materialize_guest_files(paths, user, session=''):
             process.terminate(); process.join(timeout=2)
 
 
-RICH_TEXT_TARGETS = {'text/rtf', 'application/rtf', 'text/richtext'}
+RICH_TEXT_TARGETS = {
+    'text/rtf', 'application/rtf', 'text/richtext',
+    'text/csv', 'text/tab-separated-values',
+    'application/x-libreoffice-tsvc',
+    'application/vnd.oasis.opendocument.spreadsheet',
+    'Biff12', 'Biff8', 'Biff5', 'XML Spreadsheet',
+}
 PLAIN_TEXT_TARGETS = {'UTF8_STRING', 'STRING', 'TEXT', 'COMPOUND_TEXT', 'text/plain', 'text/plain;charset=utf-8'}
 
 

@@ -704,11 +704,26 @@ static void clipboard_rich_text(GtkClipboard *clipboard, const gchar *text, gpoi
 /* Word processors and spreadsheets publish a rendered picture next to the
    text they copied. Such a copy is text: sharing the picture would replace
    the text with an image on both sides. */
+static gboolean clipboard_is_rich_or_spreadsheet_target(const char *name) {
+    return name && (
+        !strcmp(name, "text/rtf") ||
+        !strcmp(name, "application/rtf") ||
+        !strcmp(name, "text/richtext") ||
+        !strcmp(name, "text/csv") ||
+        !strcmp(name, "text/tab-separated-values") ||
+        !strcmp(name, "application/x-libreoffice-tsvc") ||
+        !strcmp(name, "application/vnd.oasis.opendocument.spreadsheet") ||
+        !strcmp(name, "Biff12") ||
+        !strcmp(name, "Biff8") ||
+        !strcmp(name, "Biff5") ||
+        !strcmp(name, "XML Spreadsheet")
+    );
+}
 static void clipboard_content_targets(GtkClipboard *clipboard, GdkAtom *targets, gint count, gpointer data) {
     gboolean rich = FALSE;
     for (gint index = 0; targets && index < count && !rich; index++) {
         char *name = gdk_atom_name(targets[index]);
-        rich = name && (!strcmp(name, "text/rtf") || !strcmp(name, "application/rtf") || !strcmp(name, "text/richtext"));
+        rich = clipboard_is_rich_or_spreadsheet_target(name);
         g_free(name);
     }
     if (rich && gtk_targets_include_text(targets, count)) gtk_clipboard_request_text(clipboard, clipboard_rich_text, data);
