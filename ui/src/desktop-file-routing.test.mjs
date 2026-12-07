@@ -54,4 +54,12 @@ test("default and numbered Desktop views keep answering their own choosers", () 
   assert.equal(nativeChooserMatches(chooser(other), panes), true);
   assert.equal(nativeChooserMatches(chooser("default"), panes), false, "default Desktop hidden behind panes");
   assert.equal(nativeChooserMatches(chooser(codex), panes), false, "plugin chooser while panes are shown");
+
+  const mixed = nativeChooserDesktops({ desktopOpen: true, accountPaneIDs: ["default", pane] });
+  assert.deepEqual(mixed, ["default", pane]);
+  assert.equal(nativeChooserMatches(chooser("default"), mixed), true);
+  assert.equal(nativeChooserMatches(chooser(undefined), mixed), true);
+  assert.equal(nativeChooserMatches(chooser(pane), mixed), true);
+  assert.equal(nativeChooserMatches(chooser(other), mixed), false, "hidden numbered Desktop during mixed split");
+  assert.equal(nativeChooserMatches(chooser(codex), mixed), false, "plugin chooser during mixed split");
 });

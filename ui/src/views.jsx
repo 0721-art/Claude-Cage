@@ -59,9 +59,9 @@ export const RemoteView = forwardRef(function RemoteView(
     return () => clearTimeout(timeout);
   }, [retain, screenVisible]);
   useEffect(() => {
-    if (!screenVisible) input.current?.deactivate();
+    if (!screenVisible || !focused) input.current?.deactivate();
     if (rfb.current) rfb.current.viewOnly = !screenVisible;
-  }, [screenVisible]);
+  }, [screenVisible, focused]);
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
   useImperativeHandle(ref, () => ({

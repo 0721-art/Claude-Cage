@@ -27,6 +27,8 @@ import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
+  activeDesktopPaneID,
+  addDesktopBeside,
   canDeleteDesktop,
   desktopClipboardState,
   desktopMergeNoticeTarget,
@@ -107,6 +109,8 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const [pending, setPending] = useState("");
   const lock = useRef(false);
   const generation = useRef(0);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const panesRef = useRef(panes);
   panesRef.current = panes;
   const visibleRef = useRef(visible);
@@ -132,7 +136,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       }
       previousDefaultRedirect.current = nextDefaultRedirect;
       setCatalog(next);
-      if (Boolean(visibleRef.current) && panesRef.current.length === 0 && next?.default_removed) {
+      if (Boolean(visibleRef.current) && !panesRef.current.some((pane) => pane.id !== "default") && next?.default_removed) {
         onDefaultRemovedRef.current?.();
         onHideRef.current?.();
       }
@@ -170,10 +174,28 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         setPending(account.id);
       }
       if (action === "start" && account.id === "default") {
-        setPanes([]); onShow(); return true;
+        setPanes((old) => (beside ? addDesktopBeside(old, account, account) : []));
+        onShow();
+        focus(account.id);
+        return true;
       }
       if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
         onShow(); focus(account.id); return true;
+      }
+      const showAccount = (old) => {
+        if (old.some((pane) => pane.id === account.id)) return old;
+        if (!beside) return [account];
+        const currentCatalog = catalogRef.current;
+        const defaultEntry = hasDefaultDesktop(currentCatalog)
+          ? currentCatalog?.instances?.find((item) => item.id === "default") || { id: "default", label: translate("默认 Desktop") }
+          : null;
+        return addDesktopBeside(old, account, defaultEntry);
+      };
+      if (action === "start" && beside && account.running && !account.browser_only) {
+        setPanes(showAccount);
+        onShow();
+        focus(account.id);
+        return true;
       }
       if (action !== "focus") {
         let job = await api(entry(account.id) + "/" + action, {});
@@ -184,11 +206,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         if (job.error || job.canceled) throw new Error(translate(job.error || "操作已取消"));
       }
       if (action !== "stop") {
-        setPanes((old) => {
-          if (old.some((pane) => pane.id === account.id)) return old;
-          if (!beside || !old.length) return [account];
-          return [old[0], account];
-        });
+        setPanes(showAccount);
         onShow();
       } else {
         const closingOnly = panesRef.current.length === 1 && panesRef.current[0].id === account.id;
@@ -251,9 +269,10 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         try {
           await api(entry(account.id), undefined, "DELETE");
           if (account.id === "default") {
-            const viewingDefault = Boolean(visibleRef.current) && panesRef.current.length === 0;
+            const hasOtherPanes = panesRef.current.some((pane) => pane.id !== "default");
+            setPanes((old) => old.filter((pane) => pane.id !== "default"));
             onDefaultRemovedRef.current?.();
-            if (viewingDefault) onHideRef.current?.();
+            if (Boolean(visibleRef.current) && !hasOtherPanes) onHideRef.current?.();
           } else {
             const closingOnly = panesRef.current.length === 1 && panesRef.current[0].id === account.id;
             setPanes((old) => old.filter((a) => a.id !== account.id));
@@ -278,6 +297,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     restoreDefault,
     remove,
     refresh,
+    hidePane: (id) => setPanes((old) => old.filter((pane) => pane.id !== id)),
     clear: () => setPanes([]),
     expand: () => setExpanded(true),
     toggle: () => {
@@ -299,7 +319,9 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
   const original = instances.find((a) => a.id === "default");
   const defaultEntry = original || { id: "default", label: tr("默认 Desktop") };
   const isDefaultRunning = Boolean(defaultEntry.running || defaultRunning);
-  const defaultSelected = selected && panes.length === 0;
+  const defaultSelected = selected && (!panes.length || panes.some((p) => p.id === "default"));
+  const showDefaultBeside = Boolean(catalog?.supported && panes.length > 0 && !panes.some((p) => p.id === "default"));
+  const hasDefaultActions = showDefaultBeside || (isDefaultRunning && Boolean(onDefaultStop)) || (Boolean(catalog?.supported) && (Boolean(onRename) || showDelete));
   const otherInstances = catalog?.supported ? instances.filter((a) => a.id !== "default") : [];
   useEffect(() => {
     setCreating(false);
@@ -449,8 +471,16 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                 <DesktopAccountLabel account={defaultEntry} />
                 {pending === "default" || isDefaultRunning ? <span className="account-desktop-status" aria-hidden="true">{pending === "default" ? "…" : "●"}</span> : null}
               </button>
-              {((isDefaultRunning && onDefaultStop) || (catalog?.supported && (onRename || showDelete))) && (
+              {hasDefaultActions && (
                 <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(defaultEntry))}>
+                  {showDefaultBeside && (
+                    <DesktopRowAction
+                      label={tr("并排打开")}
+                      icon={Columns2}
+                      disabled={Boolean(pending) || disabled}
+                      onClick={() => model.act(defaultEntry, "start", true)}
+                    />
+                  )}
                   {isDefaultRunning && onDefaultStop && (
                     <DesktopRowAction
                       label={tr("关闭")}
@@ -482,7 +512,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
           )}
           {otherInstances.map((a) => {
               const active = selected && panes.some((p) => p.id === a.id);
-              const showBeside = panes.length > 0 && !panes.some((p) => p.id === a.id);
+              const showBeside = (panes.length > 0 || showDefault) && !panes.some((p) => p.id === a.id);
               const hasRowActions = showBeside || a.running || Boolean(onRename) || showDelete;
               return (
                 <div className={`account-desktop-row ${active ? "active" : ""}`} key={a.id}>
@@ -886,6 +916,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     enrollmentID,
     enrollmentAccountID,
     cancelLogin,
+    renderDefault,
+    defaultControl,
+    onActivePane,
   },
   ref,
 ) {
@@ -898,33 +931,31 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     if (control) controls.current.set(id, control);
     else controls.current.delete(id);
   }, []);
-  const activePaneID = model.panes.some((pane) => pane.id === focusedID)
-    ? focusedID
-    : (model.panes[model.panes.length - 1]?.id || "");
+  const defaultEntry = model.catalog?.instances?.find((item) => item.id === "default") || { id: "default", label: tr("默认 Desktop") };
+  const panes = model.panes.length ? model.panes : [defaultEntry];
+  const hasDefaultPane = panes.some((pane) => pane.id === "default");
+  const activePaneID = activeDesktopPaneID(panes, focusedID);
+  useEffect(() => onActivePane?.(activePaneID), [activePaneID, onActivePane]);
   useImperativeHandle(
     ref,
     () => ({
       edit: (action) => {
-        const target = controls.current.get(activePaneID);
-        if (target?.edit(action)) return true;
-        for (const control of controls.current.values()) {
-          if (control.edit(action)) return true;
-        }
-        return false;
+        const target = activePaneID === "default" ? defaultControl?.current : controls.current.get(activePaneID);
+        return target?.edit(action) || false;
       },
       pasteText: (text) => {
-        const target = controls.current.get(activePaneID) || controls.current.values().next().value;
+        const target = activePaneID === "default" ? defaultControl?.current : controls.current.get(activePaneID);
         target?.pasteText(text);
       },
     }),
-    [activePaneID],
+    [activePaneID, defaultControl],
   );
-  const paneIDs = new Set(model.panes.map((pane) => pane.id));
+  const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
   return (
     <div className="account-desktop-shell">
-      {desktopUpdating && (
+      {desktopUpdating && !hasDefaultPane && (
         <div className="desktop-progress" role="status">
           <RefreshCw size={16} className="spin" />
           {localizeBackendMessage(status.job.message, tr)}
@@ -962,7 +993,34 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             }}
           />
         )}
-        {model.panes.map((a) => {
+        {panes.map((a) => {
+          if (a.id === "default") {
+            return (
+              <section
+                key={a.id}
+                id="desktop-pane-default"
+                className="account-desktop-pane split-default-pane"
+                aria-label={title(a)}
+                data-focused={activePaneID === a.id}
+                onPointerDownCapture={() => setFocusedID(a.id)}
+                onFocusCapture={() => setFocusedID(a.id)}
+              >
+                {panes.length > 1 && (
+                  <header className="split-default-header">
+                    <strong className="account-desktop-title" title={title(a)}>
+                      <DesktopAccountLabel account={a} />
+                    </strong>
+                    <DesktopRowAction
+                      label={tr("退出分屏")}
+                      icon={Columns2}
+                      onClick={() => model.hidePane(a.id)}
+                    />
+                  </header>
+                )}
+                {renderDefault?.(activePaneID === a.id)}
+              </section>
+            );
+          }
           const node = a.proxy_node_id && proxySources.flatMap(source => source.nodes).find(item => item.id === a.proxy_node_id);
           const route = a.proxy_node_id ? node?.name || tr("已绑定节点不可用") : tr("跟随环境出口");
           const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || node.relay_required));

@@ -53,6 +53,7 @@ import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
+  activeDesktopPaneID,
   claudeDesktopUpdateEventAction,
   desktopTitle,
   fallbackDesktopInstance,
@@ -539,7 +540,9 @@ function App() {
       notify(e.message);
     }
   };
-  const viewingAccountDesktop = desktopOpen && accountDesktops.panes.length > 0;
+  const [activeDesktopPane, setActiveDesktopPane] = useState("");
+  const activeDesktopID = activeDesktopPaneID(accountDesktops.panes, activeDesktopPane);
+  const viewingAccountDesktop = desktopOpen && activeDesktopID !== "default";
   const audioEnabled = workbenchAudioEnabled({
     running,
     storageRecovery,
@@ -1637,7 +1640,7 @@ function App() {
         return false;
       if (terminal)
         return terminalControls.current.get(current.id)?.edit(command) || false;
-      if (viewingAccountDesktop)
+      if (desktopOpen)
         return accountDesktopControl.current?.edit(command) || false;
       return remote.current?.edit(command) || false;
     };
@@ -2297,8 +2300,10 @@ function App() {
                 ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[dropTarget.side]
                 : dropTarget.side === "left" ? tr("放到左侧") : tr("放到右侧")}
             </div>}
-            {!storageRecovery && desktopOpen && accountDesktops.panes.length>0 && <DesktopPanes
+            {!storageRecovery && desktopOpen && <DesktopPanes
               ref={accountDesktopControl}
+              defaultControl={remote}
+              onActivePane={setActiveDesktopPane}
               model={accountDesktops}
               proxySources={proxy?.sources || []}
               authorizeAccount={authorizeAccount}
@@ -2316,16 +2321,16 @@ function App() {
               onStatus={notify}
               onFallback={(text, message) => setTransfer({ text, message })}
               onDetails={() => setDetails(true)}
-            />}
-            {!storageRecovery && desktopOpen && !accountDesktops.panes.length && <ClaudeDesktop
-              uploads={desktopFiles.uploads}
-              onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
-              status={status} visible={!settingsOpen && !managementPage} remoteRef={remote}
-              onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
-              onDetails={() => setDetails(true)}
-              refreshSignal={defaultDesktopSignal}
-              autoStart={!defaultDesktopStopped}
-              onRunningChange={handleDefaultDesktopRunning}
+              renderDefault={(focused) => <ClaudeDesktop
+                uploads={desktopFiles.uploads}
+                onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
+                status={status} visible={!settingsOpen && !managementPage} remoteRef={remote} focused={focused}
+                onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
+                onDetails={() => setDetails(true)}
+                refreshSignal={defaultDesktopSignal}
+                autoStart={!defaultDesktopStopped}
+                onRunningChange={handleDefaultDesktopRunning}
+              />}
             />}
             {status.environment_update_required && !busy && (
               <div className="environment-update-banner" role="status">
@@ -2882,7 +2887,7 @@ function App() {
               <button
                 className="primary"
                 onClick={() => {
-                  (viewingAccountDesktop ? accountDesktopControl.current : remote.current)?.pasteText(transfer.text);
+                  (desktopOpen ? accountDesktopControl.current : remote.current)?.pasteText(transfer.text);
                   setTransfer(null);
                 }}
               >

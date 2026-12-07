@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
+  activeDesktopPaneID,
+  addDesktopBeside,
   canDeleteDesktop,
   claudeDesktopUpdateEventAction,
   desktopClipboardState,
@@ -21,6 +23,39 @@ import {
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
+const defaultDesktop = { id: "default", number: 0, label: "默认 Desktop", running: true };
+
+test("default and independent Desktop split left/right from either entry without duplicating an instance", () => {
+  assert.deepEqual(addDesktopBeside([], instanceA, defaultDesktop), [defaultDesktop, instanceA]);
+  assert.deepEqual(addDesktopBeside([instanceA], defaultDesktop, defaultDesktop), [defaultDesktop, instanceA]);
+  assert.deepEqual(addDesktopBeside([defaultDesktop, instanceA], instanceA, defaultDesktop), [defaultDesktop, instanceA]);
+  assert.deepEqual(addDesktopBeside([defaultDesktop, instanceA], instanceB, defaultDesktop), [defaultDesktop, instanceB]);
+  assert.deepEqual(addDesktopBeside([], instanceA, null), [instanceA]);
+});
+
+test("catalog refresh keeps the mixed split, drops removed default, and never shows a merged guest twice", () => {
+  const mixed = [defaultDesktop, instanceA];
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop, instanceA] }), mixed);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA] }), mixed);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], redirects: { default: instanceA.id } }), [instanceA]);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [instanceA], default_removed: true }), [instanceA]);
+  assert.deepEqual(reconcileAccountDesktopPanes(mixed, { instances: [defaultDesktop] }), [defaultDesktop]);
+});
+
+test("mixed split resolves active pane focus and shared clipboard ownership per focused side", () => {
+  const mixed = [defaultDesktop, instanceA];
+  assert.equal(activeDesktopPaneID([], ""), "default");
+  assert.equal(activeDesktopPaneID(mixed, ""), instanceA.id);
+  assert.equal(activeDesktopPaneID(mixed, "default"), "default");
+  assert.equal(activeDesktopPaneID(mixed, instanceA.id), instanceA.id);
+  assert.equal(activeDesktopPaneID([instanceA], "default"), instanceA.id);
+  assert.equal(activeDesktopPaneID([defaultDesktop], instanceA.id), "default");
+
+  const defaultFocused = activeDesktopPaneID(mixed, "default") !== "default";
+  const accountFocused = activeDesktopPaneID(mixed, instanceA.id) !== "default";
+  assert.equal(workbenchYieldsClipboard({ accountDesktopShown: defaultFocused }), false);
+  assert.equal(workbenchYieldsClipboard({ accountDesktopShown: accountFocused }), true);
+});
 
 test("shared audio and microphone stay enabled while viewing numbered account desktops (#1290)", () => {
   const active = {
