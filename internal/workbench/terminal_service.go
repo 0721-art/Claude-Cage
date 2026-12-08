@@ -543,7 +543,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			return nil, err
 		}
 		s.prepareCLIConnection(session, conversation.ID)
-		s.monitorClaudeAccount(session, conversation.ID)
+		s.monitorClaudeAccount(session)
 		s.notifications.wake()
 	}
 	if err == nil && input.Kind == "claude" && selection.ID != "" {
