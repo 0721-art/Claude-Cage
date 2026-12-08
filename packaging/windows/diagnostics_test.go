@@ -67,6 +67,73 @@ func TestSilentInstallerDistinguishesUnpackFromUninstaller(t *testing.T) {
 	}
 }
 
+// Issue #1617: a silent install whose HKCU Uninstall parent is read-only
+// still exited 0 with {"phase":"completed","status":"success","helperExit":"0"}.
+// WriteRegStr only sets the error flag, and the terminal registration exit
+// code was discarded. Files stay in place; the diagnostic must name the
+// registration failure instead of reporting overall success.
+func TestRegistrationFailureIsNotReportedAsSuccess(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := sectionBody(t, string(source), `Section "Cage" Main`)
+	phase := strings.Index(section, `InstallPhase "registering_installation"`)
+	completed := strings.Index(section, `InstallPhase "completed"`)
+	if phase < 0 || completed < phase {
+		t.Fatal("registering_installation must run and must not be the completed phase")
+	}
+	reg := section[phase:completed]
+	writeLoc := strings.Index(reg, `WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"`)
+	readLoc := strings.Index(reg, `ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"`)
+	mismatch := strings.Index(reg, `$1 != "$INSTDIR"`)
+	helper := strings.Index(reg, `-Action Register'`)
+	pop := strings.Index(reg, "Pop $0")
+	saved := strings.Index(reg, "StrCpy $R1 $0")
+	terminalCheck := strings.Index(reg, "$R1 != 0")
+	reasonRegistry := strings.Index(reg, `StrCpy $HelperExit "install_location"`)
+	reasonTerminal := strings.Index(reg, `terminal_path:$R1`)
+	failed := strings.Index(reg, `StrCpy $InstallOutcome "failed"`)
+	abort := strings.Index(reg, `Abort "$(CageSetupRegistration)"`)
+	level := strings.Index(reg, "SetErrorLevel 2")
+	language := strings.Index(reg, "interface-language")
+	if writeLoc < 0 || readLoc < writeLoc || mismatch < readLoc || helper < mismatch {
+		t.Fatal("InstallLocation must be read back after it is written and before PATH registration")
+	}
+	if pop < helper || saved < pop || terminalCheck < saved || language < terminalCheck {
+		t.Fatal("terminal registration exit code must be checked before the language helper overwrites it")
+	}
+	if reasonRegistry < 0 || reasonTerminal < reasonRegistry || failed < reasonTerminal || level < failed || abort < level {
+		t.Fatal("registration failure must record install_location and terminal_path, mark the outcome failed, and exit non-zero before abort")
+	}
+	failPath := reg[reasonRegistry:abort]
+	if strings.Contains(failPath, "RMDir") || strings.Contains(failPath, `Delete "$INSTDIR`) {
+		t.Fatal("registration failure must leave the published files in place")
+	}
+	if strings.Contains(failPath, `InstallPhase "completed"`) || strings.Contains(failPath, "SetErrorLevel 0") {
+		t.Fatal("registration failure must not report the completed success path")
+	}
+	successLevel := strings.LastIndex(section, "SetErrorLevel 0")
+	if successLevel < completed {
+		t.Fatal("a completed registration is no longer the path that exits 0")
+	}
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	langText := string(languages)
+	for _, lang := range []string{
+		"SIMPCHINESE", "TRADCHINESE", "RUSSIAN", "ARABIC", "FARSI", "KOREAN",
+		"SPANISH", "BURMESE", "BELARUSIAN", "PASHTO", "DARI", "AMHARIC",
+		"SOMALI", "TIGRINYA", "FRENCH",
+	} {
+		if !strings.Contains(langText, "LangString CageSetupRegistration ${LANG_"+lang+"}") {
+			t.Fatalf("missing CageSetupRegistration for %s", lang)
+		}
+	}
+}
+
 func functionBody(t *testing.T, text, name string) string {
 	t.Helper()
 	marker := "Function " + name + "\n"

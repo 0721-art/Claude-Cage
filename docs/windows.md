@@ -172,4 +172,4 @@ $env:Path = "$(Join-Path $tools 'nsis-3.13');$env:Path"
 
 静默安装可同时传入 `/DESKTOPSHORTCUT=0|1` 和 `/STARTMENUSHORTCUT=0|1`。若指定安装目录，`/D=` 必须是最后一项，只出现一次。目录要用绝对盘符和反斜杠，路径中有空格也无需加引号。未提供快捷方式参数的静默更新沿用上次选择。
 
-`/DIAGNOSTICS=` 后面跟一个可写的 JSON 路径时，安装器记下当前阶段、结果和 `helperExit`。`/S` 或 `/UPDATE` 没有这个参数时，同一条记录写到临时目录的 `Cage-setup-diagnostics.json`。解包应用时阶段仍是 `unpacking_application`，`helperExit` 为 `unpack_files`；写出 `Uninstall.exe` 时阶段是 `writing_uninstaller`，`helperExit` 为 `write_uninstaller`。安装器进程在进入自己的脚本之前就退出时，这个文件不会出现。
+`/DIAGNOSTICS=` 后面跟一个可写的 JSON 路径时，安装器记下当前阶段、结果和 `helperExit`。`/S` 或 `/UPDATE` 没有这个参数时，同一条记录写到临时目录的 `Cage-setup-diagnostics.json`。解包应用时阶段仍是 `unpacking_application`，`helperExit` 为 `unpack_files`；写出 `Uninstall.exe` 时阶段是 `writing_uninstaller`，`helperExit` 为 `write_uninstaller`。注册卸载项和用户 PATH 时，安装器回读 `InstallLocation`，并单独查看终端注册 helper 的退出码。回读与安装目录不一致，或该退出码不是 0 时，阶段停在 `registering_installation`，`status` 为 `failed`，`helperExit` 为 `install_location`、`terminal_path:<退出码>`，或两者以 `/` 连接；安装器以退出码 2 结束。程序文件仍留在安装目录，可从该目录启动，或在普通用户会话中重新注册。安装器进程在进入自己的脚本之前就退出时，这个文件不会出现。

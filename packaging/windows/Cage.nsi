@@ -734,6 +734,13 @@ Section "Cage" Main
     ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "registering_installation"
+  ; WriteRegStr only sets the error flag. Shortcuts and a later helper clear
+  ; it, and the terminal registration exit code used to be discarded. A
+  ; read-only HKCU Uninstall parent (Win32 error 5) then still reached
+  ; .onInstSuccess as completed/success with the file helper's exit code
+  ; (#1617). Re-read InstallLocation, and keep this helper's code separate
+  ; from the language seed below. Published files stay either way.
+  ClearErrors
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Cage"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Cage contributors"
@@ -743,6 +750,15 @@ Section "Cage" Main
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Cage.exe,0"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  StrCpy $R0 0
+  ${If} ${Errors}
+    StrCpy $R0 1
+  ${EndIf}
+  ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $1 != "$INSTDIR"
+    StrCpy $R0 1
+  ${EndIf}
+  ClearErrors
   SetOutPath "$INSTDIR"
   ${If} $DesktopShortcut == 1
     CreateShortcut "$DESKTOP\Cage.lnk" "$INSTDIR\Cage.exe"
@@ -758,17 +774,46 @@ Section "Cage" Main
     Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
     RMDir "$SMPROGRAMS\Cage"
   ${EndIf}
+  ClearErrors
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" $DesktopShortcut
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "StartMenuShortcuts" $StartMenuShortcuts
+  ${If} ${Errors}
+    StrCpy $R0 1
+  ${EndIf}
   File /oname=$PLUGINSDIR\terminal-path.ps1 "..\..\cmd\cage\terminal-path.ps1"
   nsExec::ExecToLog /TIMEOUT=20000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\terminal-path.ps1" -InstallLocation "$INSTDIR" -Action Register'
   Pop $0
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
+  StrCpy $R1 $0
+  ${If} $R1 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
+  ${EndIf}
+  ${If} $R0 == 1
+  ${OrIf} $R1 != 0
+    ${If} $R0 == 1
+      StrCpy $HelperExit "install_location"
+    ${Else}
+      StrCpy $HelperExit ""
+    ${EndIf}
+    ${If} $R1 != 0
+      ${If} $HelperExit == ""
+        StrCpy $HelperExit "terminal_path:$R1"
+      ${Else}
+        StrCpy $HelperExit "$HelperExit/terminal_path:$R1"
+      ${EndIf}
+    ${EndIf}
+    StrCpy $InstallOutcome "failed"
+    Call WriteInstallDiagnostic
+    DetailPrint "$(CageSetupRegistration)"
+    !insertmacro ReleaseInstallationMutexes
+    SetErrorLevel 2
+    Abort "$(CageSetupRegistration)"
+  ${EndIf}
   ${If} $LANGUAGE != $InstallerSystemLanguage
     ; Seed a fresh profile after a successful interactive installation.
     nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'
     Pop $0
   ${EndIf}
+  StrCpy $HelperExit "0"
   !insertmacro InstallPhase "completed"
   ; Release before the finish page: its Run option and the new shortcuts start
   ; Cage, whose launch guard treats a held installation mutex as busy.
