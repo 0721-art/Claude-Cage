@@ -29,10 +29,16 @@
     <Compile Include="../windows/TrayMenu.cs" Link="TrayMenu.cs" />
     <Compile Include="../windows/WindowChrome.cs" Link="WindowChrome.cs" />
     <Compile Include="../windows/SingleInstance.cs" Link="SingleInstance.cs" />
+    <Compile Include="../windows/WebMessageReply.cs" Link="WebMessageReply.cs" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
+  <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(WindowsNativeInputTests)' != 'true'">
     <Compile Remove="NativeInputTests.cs" />
     <Compile Remove="TrayMenuTests.cs" />
     <Compile Remove="SingleInstanceTests.cs" />
+    <Compile Remove="WebMessageReplyTests.cs" />
   </ItemGroup>
 </Project>

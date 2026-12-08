@@ -313,6 +313,13 @@ internal sealed class MainWindow : Form
         catch (InvalidOperationException) { }
         catch (System.Runtime.InteropServices.COMException) { }
     }
+
+    // One reply path for the success post and the catch. WebMessageReply drops
+    // the message unless !IsDisposed, !web.IsDisposed, and CoreWebView2 != null:
+    // a reload leaves the replacement control undisposed with a null core.
+    private void PostWebMessage(object payload) =>
+        WebMessageReply.Post(web, IsDisposed, JsonSerializer.Serialize(payload));
+
     private void Error(string text)
     {
         _ = Backend.Report(text);
@@ -593,7 +600,7 @@ internal sealed class MainWindow : Form
             if (!Guid.TryParse(id, out _)) return;
             if (completingSmoke)
             {
-                if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = "自检正在结束，未执行新的原生操作" }));
+                PostWebMessage(new { id, error = "自检正在结束，未执行新的原生操作" });
                 return;
             }
             nativeRequests++; counted = true;
@@ -848,12 +855,17 @@ internal sealed class MainWindow : Form
                 case "quitNow": result = true; allowQuit = true; BeginInvoke(Close); break;
                 default: throw new InvalidDataException("未知原生操作");
             }
-            if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result }));
+            PostWebMessage(new { id, result });
         }
         catch (Exception error)
         {
             _ = Backend.Report(error.ToString());
-            if (id.Length != 0 && !IsDisposed && !web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = error.Message }));
+            if (id.Length == 0) return;
+            // Do not touch CoreWebView2 here. A throw from this catch leaves
+            // async void and exits the process; PostWebMessage drops the reply
+            // when the reloaded control has no core, and still must not rethrow.
+            try { PostWebMessage(new { id, error = error.Message }); }
+            catch (Exception nested) { _ = Backend.Report(nested.ToString()); }
         }
         finally { if (counted) nativeRequests--; }
     }

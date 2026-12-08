@@ -36,6 +36,7 @@ if (args is ["--updater-tests"]) return;
 if (args is ["--app-updater-only"]) return;
 
 #if WINDOWS
+WebMessageReplyTests.Run();
 NativeInputTests.Run();
 TrayMenuTests.Run();
 await SingleInstanceTests.Run();
