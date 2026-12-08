@@ -206,7 +206,6 @@ export function PluginDesktopApp({ plugin, app, titleId, autoStart = true, refre
           <div className="account-desktop-panes">
             <DesktopPane
               account={{ id: state.id, label: app.title }}
-              claudeDesktop
               path={path}
               heading={app.title}
               showHeader={false}

@@ -578,7 +578,6 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
 // application uses it too, with its own address and labels.
 export function DesktopPane({
   account,
-  claudeDesktop = false,
   path: instancePath = entry(account.id),
   heading,
   headerActions,
@@ -744,7 +743,6 @@ export function DesktopPane({
             },
             container,
             {
-              claudeDesktop,
               systemClipboard: () => current.current.systemClipboard,
               clipboardActive: () => clipboardReady.current,
               syncClipboard: async () => {
@@ -827,7 +825,7 @@ export function DesktopPane({
       rfb.current = null;
       client?.disconnect();
     };
-  }, [account.id, account.generation, screenVisible, attempt, instancePath, claudeDesktop]);
+  }, [account.id, account.generation, screenVisible, attempt, instancePath]);
   return (
     <section
       className="account-desktop-pane"
@@ -986,7 +984,6 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
                 onClick={() => model.act(a, "start")}>{tr("打开 Desktop")}</button>}
               {enrollmentID && enrollmentAccountID === a.account_id && <button disabled={run} onClick={() => cancelLogin().catch(error => onStatus(error.message))}>{tr("取消授权")}</button>}
             </span> || undefined}
-            claudeDesktop={!a.browser_only}
             ready={ready && !(desktopUpdating && !a.browser_only)}
             visible={visible}
             windowVisible={windowVisible}

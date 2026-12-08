@@ -15,7 +15,7 @@ import {
 export function installRemoteInput(
   transport,
   container,
-  { mode, claudeDesktop = false, systemClipboard = () => true, clipboardActive = () => window.cageSharedClipboardActive,
+  { mode, systemClipboard = () => true, clipboardActive = () => window.cageSharedClipboardActive,
     syncClipboard = () => window.cageSyncClipboard(), onStatus, onFallback, isActive,
     insertText, insertComposition, caretRect, surface, inputLabel = "Cage 网页输入", tabId: getTargetId = () => "", pasteContent, preparePaste, setCopyContext, copyText },
 ) {
@@ -51,6 +51,7 @@ export function installRemoteInput(
     pendingAlt = null,
     lateSymbolComposition = false,
     pendingText = "",
+    pendingTarget = "",
     pendingTimer,
     clickedField = false,
     disposed = false;
@@ -126,10 +127,14 @@ export function installRemoteInput(
       if (handoff && focusHandoff === handoff) focusHandoff = null;
     });
   };
-  const webviewComposition = () => claudeDesktop && Boolean(window.chrome?.webview);
+  // Moving focus from WebView2 into the Win32 edit drops Microsoft Pinyin's
+  // first key (#940) and stalls rapid composition in the built-in browser
+  // (#1552). Compose in this textarea whenever the page is WebView2, which is
+  // the same host path `cage desktop` uses in a system browser. macOS and
+  // Linux have no chrome.webview and keep their native input controls. The
+  // terminal keeps its own input path.
+  const webviewComposition = () => Boolean(window.chrome?.webview);
   const updateNative = (rect) => {
-    // Moving focus from WebView2 to the Win32 edit control can drop the
-    // initial Pinyin keystroke in Claude Desktop. Keep composing in the textarea.
     if (webviewComposition()) return;
     if (nativeFailed || !window.cageNativeIMEAvailable || !nativeAvailable() || !focused()) return;
     if (!nativeOwned && composing) return;
@@ -238,10 +243,10 @@ export function installRemoteInput(
     },
     true,
   );
-  // Each Windows IME batch belongs to the desktop that accepted the input.
-  // A pane can lose focus between the last input event and this queue write.
-  const sendConfirmedText = (text) => {
-    insertText(text, { committed: true }).catch(() => {
+  // A WebView2 phrase belongs to the tab that accepted the keys. One browser
+  // view serves every tab, and focus can move before this short timer writes.
+  const sendConfirmedText = (text, targetId = getTargetId()) => {
+    insertText(text, { committed: true, target: targetId }).catch(() => {
       onFallback(text, "文字输入未完成，请重新连接画面后重试");
     });
   };
@@ -249,8 +254,10 @@ export function installRemoteInput(
     if (!pendingText) return;
     clearTimeout(pendingTimer);
     const text = pendingText;
+    const targetId = pendingTarget;
     pendingText = "";
-    sendConfirmedText(text);
+    pendingTarget = "";
+    sendConfirmedText(text, targetId);
   };
   const commit = (text) => {
     if (disposed || !isActive() || !text) return;
@@ -260,15 +267,18 @@ export function installRemoteInput(
       });
       return;
     }
+    const targetId = getTargetId();
+    if (pendingText && pendingTarget !== targetId) flushText();
     // A single input event can contain an entire phrase or dictation. Keep it
     // intact and send it directly when it does not fit in the burst buffer.
     if (pendingText.length + text.length > 1024) flushText();
     if (text.length >= 1024) {
-      sendConfirmedText(text);
+      sendConfirmedText(text, targetId);
       return;
     }
     if (!pendingText) pendingTimer = setTimeout(flushText, 8);
     pendingText += text;
+    pendingTarget = targetId;
   };
   // ASCII punctuation is left to the host input method so it can choose e.g.
   // fullwidth "？". Some methods (Sogou) never answer with an input event, so

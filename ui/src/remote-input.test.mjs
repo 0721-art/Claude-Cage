@@ -127,7 +127,6 @@ function fixture(native = false, browserComposition = false, options = {}) {
     container,
     {
       mode: () => mode,
-      claudeDesktop: options.claudeDesktop,
       systemClipboard: () => systemClipboard,
       clipboardActive: options.clipboardActive,
       syncClipboard: options.syncClipboard,
@@ -528,6 +527,62 @@ function fakeClock() {
   };
 }
 
+test("Windows built-in browser composes Pinyin in the WebView and does not focus the Win32 editor", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  const f = fixture(true, true, {
+    ...clock,
+    surface: {
+      width: 800, height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    },
+    native: async (name, value) => { calls.push({ name, value }); return true; },
+  });
+  try {
+    // Ordinary browser: claudeDesktop stays unset. WebView2 is still present.
+    f.win.chrome = { webview: {} };
+    f.win.cageNativeIMEAvailable = true;
+    f.setMode("native");
+    f.rfb.focus();
+    await clock.advance(0);
+    assert.equal(f.key("keydown", "a", "KeyA").defaultPrevented, false);
+    assert.equal(f.key("keyup", "a", "KeyA").cancelBubble, false);
+    assert.deepEqual(f.texts, []);
+    for (const [pinyin, word] of [["wo", "我"], ["jintian", "今天"]]) {
+      inputEvent(f, "compositionstart");
+      f.target.value = pinyin;
+      inputEvent(f, "input", { data: pinyin, inputType: "insertCompositionText", isComposing: true });
+      inputEvent(f, "compositionend", { data: word });
+      await new Promise(resolve => setImmediate(resolve));
+      await clock.advance(caretPollFast);
+    }
+    assert.equal(calls.some(({ name }) => name === "remoteInput"), false);
+    assert.deepEqual(f.compositions.filter(e => e.mode === "commit").map(e => e.text), ["我", "今天"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("Windows built-in browser sends a WebView phrase once for the tab that accepted it", async () => {
+  const clock = fakeClock();
+  const inserted = [];
+  const f = fixture(false, false, {
+    ...clock,
+    insertText: async (text, options = {}) => inserted.push({ text, ...options }),
+  });
+  try {
+    f.win.chrome = { webview: {} };
+    f.setMode("native");
+    f.rfb.focus();
+    for (const character of "中国") f.key("keydown", character, "");
+    f.setTabId("tab-2");
+    assert.deepEqual(inserted, []);
+    await clock.advance(8);
+    assert.deepEqual(inserted, [{ text: "中国", committed: true, target: "tab-1" }]);
+    f.key("keydown", "a", "KeyA");
+    await clock.advance(20);
+    assert.deepEqual(inserted, [{ text: "中国", committed: true, target: "tab-1" }]);
+  } finally { f.controller.dispose(); }
+});
+
 test("Windows Claude Desktop keeps WebView focus across successive Pinyin compositions", async () => {
   const clock = fakeClock();
   const calls = [];
@@ -797,57 +852,38 @@ test("caret readings back off while the viewer is quiet and resume with input", 
   }
 });
 
-for (const interruption of ["none", "pointer", "keyboard", "workbench", "window", "tab", "hidden", "native"]) {
-  test(`Windows caret handoff after a temporary guest blur (${interruption})`, async () => {
-    const clock = fakeClock();
-    let available = true;
-    let finishHandoff;
-    let activationCount = 0;
-    const f = fixture(true, true, {
-      ...clock,
-      surface: { width: 640, height: 480, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }) },
-      caretRect: async () => available ? { available, rect: [16, 20, 1, 24] } : { available },
-      native: async (_action, request) => {
-        if (request.operation === "activate") activationCount++;
-        if (request.operation === "deactivate") {
-          assert.equal(request.returnFocus, true);
-          return new Promise(resolve => { finishHandoff = resolve; });
-        }
-        return true;
-      },
-    });
-    f.win.chrome = { webview: {} };
-    f.win.cageNativeIMEAvailable = true;
-    f.rfb.focus();
-    try {
-      await clock.advance(0);
-      assert.equal(activationCount, 1);
-      available = false;
-      await clock.advance(250);
-      // WebView2 selected a workbench button while returning from the native edit control.
-      f.doc.activeElement = f.local;
-      if (interruption === "pointer") f.doc.dispatchEvent(new Event("pointerdown"));
-      if (interruption === "keyboard") f.key("keydown", "Tab", "Tab");
-      if (interruption === "workbench") f.win.dispatchEvent(new Event("cage-input-interrupted"));
-      if (interruption === "hidden") {
-        f.doc.visibilityState = "hidden";
-        f.doc.dispatchEvent(new Event("visibilitychange"));
-        f.doc.visibilityState = "visible";
-      }
-      f.win.dispatchEvent(new Event("blur"));
-      if (interruption === "window") f.win.dispatchEvent(new Event("cage-window-deactivated"));
-      if (interruption === "tab") f.setTabId("tab-2");
-      finishHandoff({ returnedFocus: interruption !== "native" });
-      await new Promise(resolve => setImmediate(resolve));
-      assert.equal(f.doc.activeElement, interruption === "none" ? f.target : f.local);
-      available = true;
-      await clock.advance(250);
-      assert.equal(activationCount, interruption === "none" ? 2 : 1);
-    } finally {
-      f.controller.dispose();
-    }
+test("Windows WebView2 does not hand the caret to the Win32 editor when guest focus drops", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  let available = true;
+  const f = fixture(true, true, {
+    ...clock,
+    surface: { width: 640, height: 480, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }) },
+    caretRect: async () => available ? { available, context: "a".repeat(32), rect: [16, 20, 1, 24] } : { available },
+    native: async (name, value) => { calls.push({ name, value }); return true; },
   });
-}
+  f.win.chrome = { webview: {} };
+  f.win.cageNativeIMEAvailable = true;
+  f.setMode("native");
+  f.rfb.focus();
+  try {
+    await clock.advance(0);
+    assert.equal(f.key("keydown", "z", "KeyZ").defaultPrevented, false);
+    available = false;
+    f.doc.activeElement = f.local;
+    for (const fire of [
+      () => f.doc.dispatchEvent(new Event("pointerdown")),
+      () => f.key("keydown", "Tab", "Tab"),
+      () => f.win.dispatchEvent(new Event("cage-input-interrupted")),
+      () => f.win.dispatchEvent(new Event("cage-window-deactivated")),
+      () => f.win.dispatchEvent(new Event("blur")),
+    ]) fire();
+    f.setTabId("tab-2");
+    await clock.advance(250);
+    assert.equal(calls.some(({ name }) => name === "remoteInput"), false);
+    assert.equal(f.doc.activeElement, f.local);
+  } finally { f.controller.dispose(); }
+});
 
 test("a composition begins from the last reading of a quiet viewer", async () => {
   const clock = fakeClock();
