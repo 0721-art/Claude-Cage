@@ -91,7 +91,7 @@ func TestVirGLSetupRefreshesIndexesOnlyWhenPackagesMissing(t *testing.T) {
 		t.Fatalf("VirGL setup block not rendered: %s", rendered)
 	}
 
-	hostTools := []string{"cat", "env", "find", "grep", "sh", "test"}
+	hostTools := []string{"cat", "env", "find", "grep", "sh", "sleep", "test"}
 	hostPaths := make(map[string]string, len(hostTools))
 	for _, name := range hostTools {
 		path, err := exec.LookPath(name)
@@ -160,6 +160,8 @@ case "$MODE" in
   multiarch-installed)
     render_entry amd64 'install ok installed'
     if [ "$pkg" = libegl1 ]; then
+      # 分开写入两条记录，让测试覆盖读取方在第二次写入前关闭管道的情况。
+      sleep 0.2
       render_entry i386 'install ok installed'
     fi
     exit 0;;
