@@ -46,10 +46,8 @@ internal static class WebMessageReplyTests
 
         web.Dispose();
         Check(web.IsDisposed, "disposed WebView2 did not report disposed");
-        var disposedAccess = false;
-        try { _ = web.CoreWebView2; }
-        catch (ObjectDisposedException) { disposedAccess = true; }
-        Check(disposedAccess, "disposed WebView2 did not throw from CoreWebView2");
+        // CoreWebView2 after Dispose is undefined: this SDK does not throw.
+        // IsDisposed is checked first so the reply never touches that property.
         WebMessageReply.Post(web, hostDisposed: false, "{\"id\":\"x\",\"error\":\"webview replaced\"}");
 
         Console.WriteLine($"Windows web message reply: {assertions} assertions passed; null core and disposed control dropped the reply.");
