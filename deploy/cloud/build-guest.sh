@@ -128,7 +128,10 @@ test ! -e /home/cage/.claude/.credentials.json
 test ! -e /home/cage/.claude.json
 test ! -e /home/cage/.claude-cage/account.json
 sh /usr/local/lib/cage-image-restore-sources
-systemctl stop ssh cage-audio.socket cage-audio.service
+systemctl stop ssh
+# cage-audio.* was renamed to audio-output.* (#1415). systemctl stop exits 5
+# when a unit is not loaded; only that status is ignored (#1596).
+systemctl stop cage-audio.socket cage-audio.service || [ $? -eq 5 ]
 systemctl stop systemd-journald@cage.service systemd-journald@cage.socket systemd-journald-dev-log@cage.socket 2>/dev/null || true
 systemctl stop systemd-journald.service systemd-journald.socket systemd-journald-dev-log.socket systemd-journald-audit.socket 2>/dev/null || true
 if systemctl is-active --quiet ssh cage-audio.socket cage-audio.service systemd-journald@cage.service; then exit 1; fi
