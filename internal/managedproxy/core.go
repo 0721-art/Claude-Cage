@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"go.yaml.in/yaml/v3"
 )
 
 // errCoreFromOtherInstall refuses to stop a core that is still running from
@@ -344,6 +345,88 @@ func label(profile string) string {
 // several seconds on its first launch.
 const coreReadyTimeout = 15 * time.Second
 
+// errCoreExitedDuringStart is returned when the proxy process leaves before
+// it is ready. The startup wait must observe that exit instead of sitting
+// out the full readiness timeout (#1612).
+var errCoreExitedDuringStart = errors.New("代理核心启动失败，请查看私有代理日志")
+
+// waitForCoreReady polls check until the core is ready, the process exits,
+// the timeout elapses, or ctx is canceled. A closed exited channel fails the
+// wait immediately, including before the first poll.
+func waitForCoreReady(ctx context.Context, exited <-chan struct{}, timeout time.Duration, check func() error) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	var last error
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-exited:
+			return errCoreExitedDuringStart
+		case <-timer.C:
+			return errors.Join(errors.New("代理核心启动超时，请查看私有代理日志"), last)
+		case <-ticker.C:
+			last = check()
+			if last == nil {
+				return nil
+			}
+		}
+	}
+}
+
+// errProxyPortReleasing means the core was told to stop but its mixed port
+// is still bound. Callers retry; this is not a request to choose another port.
+var errProxyPortReleasing = errors.New("Cage 代理端口尚未释放，请稍后重试")
+
+// proxyPortReleaseTimeout bounds how long a stop waits for launchd to drop
+// the listener. bootout returns before the process has exited.
+const proxyPortReleaseTimeout = 2 * time.Second
+
+func configuredMixedPort(profile string) int {
+	b, err := os.ReadFile(filepath.Join(Dir(profile), "config.yaml"))
+	if err != nil || len(b) == 0 || len(b) > maxStoreSize {
+		return 0
+	}
+	var cfg struct {
+		Port int `yaml:"mixed-port"`
+	}
+	if yaml.Unmarshal(b, &cfg) != nil {
+		return 0
+	}
+	return cfg.Port
+}
+
+func waitForProxyPortRelease(port int, timeout time.Duration) error {
+	if port <= 0 || port > 65535 {
+		return nil
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	deadline := time.Now().Add(timeout)
+	for {
+		ln, err := net.Listen("tcp4", addr)
+		if err == nil {
+			_ = ln.Close()
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errProxyPortReleasing
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// stopDarwinService records a successful launchctl bootout only after the
+// mixed port can be bound again. A bootout that returns while mihomo still
+// holds the listener otherwise looks like a port conflict on the next start.
+func stopDarwinService(profile string, bootout func() error) error {
+	if bootout != nil && bootout() != nil {
+		return errors.New("未能停止 Cage 专属代理进程")
+	}
+	return waitForProxyPortRelease(configuredMixedPort(profile), proxyPortReleaseTimeout)
+}
+
 // launchdStartArgs registers the per-profile job and then starts that job.
 func launchdStartArgs(uid int, label, plist string) (bootstrap, kickstart []string) {
 	domain := "gui/" + strconv.Itoa(uid)
@@ -367,10 +450,9 @@ func Stop(profile string) error {
 	if exec.Command("launchctl", "print", domain+"/"+label(profile)).Run() != nil {
 		return nil
 	}
-	if exec.Command("launchctl", "bootout", domain, servicePath(profile)).Run() != nil {
-		return errors.New("未能停止 Cage 专属代理进程")
-	}
-	return nil
+	return stopDarwinService(profile, func() error {
+		return exec.Command("launchctl", "bootout", domain, servicePath(profile)).Run()
+	})
 }
 func Start(ctx context.Context, profile string, s Store) error {
 	if _, err := s.Route(); err != nil {

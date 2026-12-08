@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,6 +38,56 @@ const (
 	proxyBindingCheckTTL     = 3 * time.Second
 	proxyBindingCheckTimeout = 30 * time.Second
 )
+
+// Automatic rebind after a NIC change used to restart Mihomo every 15s with
+// no cap. Each attempt holds the global operation lock for the node check
+// (often 10–30s). Failures back off, and the budget stops so a dead node
+// cannot keep the workbench busy (#1612).
+const (
+	proxyRebindBaseDelay   = 15 * time.Second
+	proxyRebindMaxDelay    = 5 * time.Minute
+	proxyRebindMaxAttempts = 5
+)
+
+func proxyRebindDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := proxyRebindBaseDelay
+	for i := 1; i < attempt; i++ {
+		if delay >= proxyRebindMaxDelay/2 {
+			return proxyRebindMaxDelay
+		}
+		delay *= 2
+	}
+	if delay > proxyRebindMaxDelay {
+		return proxyRebindMaxDelay
+	}
+	return delay
+}
+
+// clearProxyNetworkOutageLocked forgets a resolved uplink outage, including
+// its backoff budget. Caller holds s.mu.
+func (s *Server) clearProxyNetworkOutageLocked() {
+	s.proxyNetworkLost = false
+	s.proxyNetworkRetry = time.Time{}
+	s.proxyNetworkAttempts = 0
+	s.proxyNetworkName = ""
+}
+
+// noteProxyRebindScheduled arms one automatic rebind. Caller holds s.mu.
+// A new outage, or a different physical interface, starts a fresh budget.
+// The base delay only stops the monitor from queueing a second job before
+// this one is marked running; a failure replaces it with the backoff delay.
+// The wait itself is outside the job, so s.op is not held between attempts.
+func (s *Server) noteProxyRebindScheduled(name string) {
+	if !s.proxyNetworkLost || (name != "" && name != s.proxyNetworkName) {
+		s.proxyNetworkAttempts = 0
+		s.proxyNetworkName = name
+	}
+	s.proxyNetworkLost = true
+	s.proxyNetworkRetry = time.Now().Add(proxyRebindBaseDelay)
+}
 
 type proxyBindingCheck struct {
 	mu         sync.Mutex
@@ -163,8 +214,7 @@ func (s *Server) applyProxyInterfaceObservation(observed proxyInterfaceObservati
 		if !s.vmRunning() {
 			s.mu.Lock()
 			if s.proxyNetworkLost && s.proxyInterfaceLost {
-				s.proxyNetworkLost = false
-				s.proxyNetworkRetry = time.Time{}
+				s.clearProxyNetworkOutageLocked()
 				if s.proxyInterfaceError != "" && s.safety.monitorError == s.proxyInterfaceError {
 					s.safety.monitorError = ""
 				}
@@ -190,11 +240,16 @@ func (s *Server) applyProxyInterfaceObservation(observed proxyInterfaceObservati
 	s.mu.Lock()
 	lost := s.proxyNetworkLost
 	retry := s.proxyNetworkRetry
+	attempts := s.proxyNetworkAttempts
+	lastName := s.proxyNetworkName
 	s.mu.Unlock()
 	if observed.bindingErr != nil && !(lost && os.IsNotExist(observed.bindingErr)) || (observed.bindingMatches && !lost) {
 		return
 	}
-	if lost && time.Now().Before(retry) {
+	if lost && attempts >= proxyRebindMaxAttempts && (observed.name == "" || observed.name == lastName) {
+		return
+	}
+	if lost && attempts < proxyRebindMaxAttempts && time.Now().Before(retry) {
 		return
 	}
 	if !s.vmRunning() {
@@ -203,8 +258,7 @@ func (s *Server) applyProxyInterfaceObservation(observed proxyInterfaceObservati
 		}
 		s.invalidateProxyBindingCheck()
 		s.mu.Lock()
-		s.proxyNetworkLost = true
-		s.proxyNetworkRetry = time.Now().Add(15 * time.Second)
+		s.noteProxyRebindScheduled(observed.name)
 		s.proxyInterfaceLost = true
 		s.mu.Unlock()
 		diagnostics.Log("warn", "proxy", "代理核心绑定的出口网卡已失效，正在自动重新绑定")
@@ -221,8 +275,7 @@ func (s *Server) applyProxyInterfaceObservation(observed proxyInterfaceObservati
 		return
 	}
 	s.mu.Lock()
-	s.proxyNetworkLost = true
-	s.proxyNetworkRetry = time.Now().Add(15 * time.Second)
+	s.noteProxyRebindScheduled(observed.name)
 	s.proxyInterfaceLost, s.proxyInterfaceError = false, ""
 	s.mu.Unlock()
 	_, _ = s.submitJob("proxy-network", s.rebindProxyInterface)
@@ -376,8 +429,7 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 		return "", startErr
 	}
 	s.mu.Lock()
-	s.proxyNetworkLost = false
-	s.proxyNetworkRetry = time.Time{}
+	s.clearProxyNetworkOutageLocked()
 	s.safety.monitorError = ""
 	s.proxyInterfaceLost, s.proxyInterfaceError = false, ""
 	s.mu.Unlock()
@@ -392,18 +444,35 @@ func (s *Server) rebindProxyInterface() (returned error) {
 		defer s.mu.Unlock()
 		s.proxyInterfaceLost, s.proxyInterfaceError = false, ""
 		if returned == nil {
-			s.proxyNetworkLost = false
-			s.proxyNetworkRetry = time.Time{}
+			s.clearProxyNetworkOutageLocked()
 			s.safety.monitorError = ""
 			return
 		}
 		// Keep the outage pending even if the restored uplink has the same
 		// interface name. Only a complete rebind/check resolves the outage.
 		s.proxyNetworkLost = true
-		s.proxyNetworkRetry = time.Now().Add(15 * time.Second)
-		if !errors.Is(returned, context.Canceled) {
-			s.safety.monitorError = diagnostics.Redact(usererror.Display("恢复代理连接", returned, "连接恢复后会自动重试，也可手动重新检测。").Error())
+		if errors.Is(returned, context.Canceled) {
+			if s.proxyNetworkAttempts < proxyRebindMaxAttempts {
+				s.proxyNetworkRetry = time.Now().Add(proxyRebindDelay(s.proxyNetworkAttempts + 1))
+			}
+			return
 		}
+		s.proxyNetworkAttempts++
+		next := "连接恢复后会自动重试，也可手动重新检测。"
+		if s.proxyNetworkAttempts >= proxyRebindMaxAttempts {
+			s.proxyNetworkRetry = time.Time{}
+			next = "自动重试已停止，请手动重新检测或切换节点。"
+			diagnostics.Log("warn", "proxy", fmt.Sprintf("代理网卡重绑已连续失败 %d 次，停止自动重启", s.proxyNetworkAttempts))
+		} else {
+			delay := proxyRebindDelay(s.proxyNetworkAttempts)
+			s.proxyNetworkRetry = time.Now().Add(delay)
+			diagnostics.Log("warn", "proxy", fmt.Sprintf("代理网卡重绑第 %d 次失败，%s 后重试", s.proxyNetworkAttempts, delay))
+		}
+		shown := diagnostics.Redact(usererror.Display("恢复代理连接", returned, next).Error())
+		if s.proxyNetworkAttempts >= proxyRebindMaxAttempts && shown == diagnostics.Redact(returned.Error()) {
+			shown += "；" + next
+		}
+		s.safety.monitorError = shown
 	}()
 	s.setMessage("正在识别物理网卡并重新绑定代理…")
 	cfg, err := loadConfig(s.configPath)

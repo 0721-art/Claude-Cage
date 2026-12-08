@@ -731,8 +731,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	// Only a user request may resume networking, and a later pause wins even
 	// when it arrived while subscription download or core startup was pending.
 	paused := s.networkPaused
-	s.proxyNetworkLost = false
-	s.proxyNetworkRetry = time.Time{}
+	s.clearProxyNetworkOutageLocked()
 	s.exitProbeError = ""
 	s.locationError = ""
 	s.location = nil

@@ -183,6 +183,86 @@ func TestInterfaceRecoveryRetainsFailureForRetry(t *testing.T) {
 	}
 }
 
+func TestProxyRebindDelayDoublesUntilCap(t *testing.T) {
+	if proxyRebindDelay(1) != 15*time.Second || proxyRebindDelay(2) != 30*time.Second || proxyRebindDelay(3) != 60*time.Second || proxyRebindDelay(4) != 120*time.Second {
+		t.Fatalf("delays = %s %s %s %s", proxyRebindDelay(1), proxyRebindDelay(2), proxyRebindDelay(3), proxyRebindDelay(4))
+	}
+	if proxyRebindDelay(0) != proxyRebindDelay(1) || proxyRebindDelay(20) != proxyRebindMaxDelay {
+		t.Fatalf("uncapped delay = %s, cap = %s", proxyRebindDelay(20), proxyRebindMaxDelay)
+	}
+}
+
+func TestInterfaceRecoveryBacksOffAndStops(t *testing.T) {
+	s, _ := interfaceMonitorServer(t)
+	physical, validate, start := physicalProxyInterface, validateProxyCore, startProxyCore
+	t.Cleanup(func() { physicalProxyInterface, validateProxyCore, startProxyCore = physical, validate, start })
+	physicalProxyInterface = func(context.Context) (string, error) { return "en7", nil }
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error {
+		return errors.New("代理配置验证失败")
+	}
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	var previous string
+	for attempt := 1; attempt <= proxyRebindMaxAttempts; attempt++ {
+		s.mu.Lock()
+		s.proxyNetworkRetry = time.Now().Add(-time.Second)
+		s.mu.Unlock()
+		s.applyProxyInterfaceObservation(s.observeProxyInterface(context.Background()))
+		job := awaitJobIdle(t, &s.jobs)
+		if job.ID == previous || job.Error == "" {
+			t.Fatalf("attempt %d did not run: %+v", attempt, job)
+		}
+		previous = job.ID
+		s.mu.Lock()
+		gotAttempts := s.proxyNetworkAttempts
+		retry := s.proxyNetworkRetry
+		s.mu.Unlock()
+		if gotAttempts != attempt {
+			t.Fatalf("attempts=%d, want %d", gotAttempts, attempt)
+		}
+		if attempt >= proxyRebindMaxAttempts {
+			if !retry.IsZero() || !strings.Contains(s.safety.monitorError, "自动重试已停止") || !strings.Contains(s.safety.monitorError, "代理配置验证失败") {
+				t.Fatalf("gave up with retry=%s error=%q", retry, s.safety.monitorError)
+			}
+			continue
+		}
+		want := proxyRebindDelay(attempt)
+		got := time.Until(retry)
+		if got < want-time.Second || got > want+time.Second {
+			t.Fatalf("attempt %d delay %s, want about %s", attempt, got, want)
+		}
+		s.applyProxyInterfaceObservation(s.observeProxyInterface(context.Background()))
+		if s.jobs.snapshot().ID != job.ID || s.jobs.snapshot().Running {
+			t.Fatal("recovery retried before the backoff elapsed", s.jobs.snapshot())
+		}
+	}
+	s.mu.Lock()
+	s.proxyNetworkRetry = time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	s.applyProxyInterfaceObservation(s.observeProxyInterface(context.Background()))
+	if s.jobs.snapshot().ID != previous || s.jobs.snapshot().Running {
+		t.Fatal("recovery continued after the attempt budget", s.jobs.snapshot())
+	}
+
+	physicalProxyInterface = func(context.Context) (string, error) { return "en1", nil }
+	s.applyProxyInterfaceObservation(s.observeProxyInterface(context.Background()))
+	restarted := awaitJobIdle(t, &s.jobs)
+	s.mu.Lock()
+	name, attempts := s.proxyNetworkName, s.proxyNetworkAttempts
+	s.mu.Unlock()
+	if restarted.ID == previous || restarted.Error == "" || name != "en1" || attempts != 1 {
+		t.Fatalf("new interface did not start a fresh budget: job=%+v name=%s attempts=%d", restarted, name, attempts)
+	}
+
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	s.networkPaused = true
+	if _, err := s.submitJob("proxy-network", s.rebindProxyInterface); err != nil {
+		t.Fatal(err)
+	}
+	if job := awaitJobIdle(t, &s.jobs); job.Error != "" || s.proxyNetworkLost || s.proxyNetworkAttempts != 0 || s.proxyNetworkName != "" || !s.proxyNetworkRetry.IsZero() {
+		t.Fatalf("successful rebind left the backoff budget: %+v lost=%v attempts=%d", job, s.proxyNetworkLost, s.proxyNetworkAttempts)
+	}
+}
+
 func TestInterfaceRecoveryClearsPendingOnlyAfterSuccessfulApply(t *testing.T) {
 	s, gate := interfaceMonitorServer(t)
 	physical, validate, start := physicalProxyInterface, validateProxyCore, startProxyCore
