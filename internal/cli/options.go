@@ -11,11 +11,12 @@ import (
 type VMOpts struct {
 	Disk, Memory, CPUs int // 0: not given
 	SSHPort            int // -1: not given; 0 gives the port back to Lima
-	Reset           bool
-	ReadOnly        bool
-	Scratch         bool
-	UnsafeNoPrompts bool
-	RM              bool // --rm: delete the VM after the command
+	Reset              bool
+	ReadOnly           bool
+	Scratch            bool
+	Repair             bool // --repair: restart a running VM to remount a lost share
+	UnsafeNoPrompts    bool
+	RM                 bool // --rm: delete the VM after the command
 }
 
 func newVMOpts() VMOpts {
@@ -43,6 +44,9 @@ func (o *VMOpts) take(args []string) (int, error) {
 		return 1, nil
 	case "--readonly":
 		o.ReadOnly = true
+		return 1, nil
+	case "--repair":
+		o.Repair = true
 		return 1, nil
 	case "--scratch":
 		o.Scratch = true

@@ -79,7 +79,11 @@ cage run COMMAND   Execute a command in the shared environment: from the current
                    from the environment directory (with a notice on stderr).
                    --here requires the current directory (asks before sharing
                    it on a terminal, fails otherwise); --workdir DIR runs from
-                   DIR in the environment
+                   DIR in the environment. If the environment is already
+                   running and its project share is not mounted, a terminal
+                   asks before stopping it to remount the share. --repair does
+                   so without asking. With no terminal and without --repair,
+                   the command fails and the environment keeps running
 cage stop          Stop the local environment, its tasks, proxy and background service
 cage list          List this cage profile's VMs
 cage doctor        Diagnose the VM

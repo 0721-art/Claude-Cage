@@ -637,8 +637,9 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 	if !o.Scratch && (probe.writable != want || !wantWritable && inst != nil && !allReadOnly(inst)) {
 		switch {
 		case probe.writable == "lost":
-			s.warnf("Warning: the project share is not mounted in VM '%s': what was written in %s in the VM since then is on the VM's own disk, and hidden once the share is back.", s.name, s.dir)
-			s.warnf("Project share is not mounted; repairing...")
+			if err := s.repairLostShare(wasRunning); err != nil {
+				return err
+			}
 		case wantWritable && wasRunning && inst != nil && allReadOnly(inst):
 			fmt.Fprintf(s.io.Stdout, "VM '%s' runs read-only (--readonly). It must be restarted to make its shares writable.\n", s.name)
 			if !s.ui.CanAsk() || !s.ui.AskYN("Stop the VM and make it writable? Sessions using it are cut.", false) {
@@ -730,6 +731,29 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		}
 	}
 	return nil
+}
+
+// repairLostShare decides whether a missing project share may be put back
+// by stopping the VM. A VM this command just started is repaired: nothing
+// else was using it. One that was already running is left running unless a
+// terminal confirms or --repair was passed. Sessions in that VM are cut
+// when it is stopped.
+func (s *start) repairLostShare(wasRunning bool) error {
+	s.warnf("Warning: the project share is not mounted in VM '%s': what was written in %s in the VM since then is on the VM's own disk, and hidden once the share is back.", s.name, s.dir)
+	if !wasRunning {
+		s.warnf("Project share is not mounted; repairing...")
+		return nil
+	}
+	if s.opts.Repair {
+		fmt.Fprintf(s.io.Stdout, "Project share is not mounted. Stopping VM '%s' and starting it again to remount the share (--repair). Sessions using it are cut.\n", s.name)
+		return nil
+	}
+	fmt.Fprintf(s.io.Stdout, "VM '%s' is running, but its project share is not mounted. Remounting it stops the VM and starts it again. Sessions using it are cut.\n", s.name)
+	if s.ui.CanAsk() && s.ui.AskYN("Stop the VM and remount the project share?", false) {
+		return nil
+	}
+	s.warnf("Error: the project share is not mounted in VM '%s'. The VM is still running. Pass --repair to stop it and remount the share, or stop the VM and start it again.", s.name)
+	return errStop
 }
 
 func isFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }

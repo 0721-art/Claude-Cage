@@ -629,17 +629,119 @@ func TestStartPreservesHostGitConfig(t *testing.T) {
 	}
 }
 
-func TestStartRepairsLostShare(t *testing.T) {
+func TestStartLeavesRunningVMWhenShareIsLost(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []string
+	}{
+		{name: "no terminal"},
+		{name: "declined", answers: []string{"n\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			se := newStartEnv(t)
+			se.base()
+			if code := se.run("run", "true"); code != 0 {
+				t.Fatalf("initial start: %d %s", code, se.out())
+			}
+			se.g.lost = true
+			se.g.ran = nil
+			name := vmname.Name(se.proj)
+			ask := se
+			if tc.answers != nil {
+				ask = &startEnv{testEnv: newTestEnv(t, se.fake, tc.answers...), g: se.g, home: se.home, proj: se.proj}
+				ask.state = se.state
+			}
+			code := ask.run("run", "true")
+			if code == 0 || se.fake.VMs[name].Status != vm.Running || len(se.g.ran) != 0 {
+				t.Fatalf("lost share ran or stopped the VM: %d %s\n%s", code, ask.out(), se.fake.CallLog())
+			}
+			for _, op := range []string{"stop ", "edit ", "start ", "delete "} {
+				if strings.Contains("\n"+se.fake.CallLog(), "\n"+op) {
+					t.Fatalf("lost share changed the running VM: %s\n%s", ask.out(), se.fake.CallLog())
+				}
+			}
+			if !strings.Contains(ask.out(), "the project share is not mounted") || !strings.Contains(ask.out(), "still running") || !strings.Contains(ask.out(), "--repair") {
+				t.Fatalf("missing mount error: %s", ask.out())
+			}
+			if strings.Contains(ask.out(), "repairing...") {
+				t.Fatalf("refused repair still said it was repairing: %s", ask.out())
+			}
+		})
+	}
+}
+
+func TestStartRepairsLostShareWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []string
+		args    []string
+	}{
+		{name: "confirmed", answers: []string{"y\n"}, args: []string{"run", "true"}},
+		{name: "repair flag", args: []string{"--repair", "run", "true"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			se := newStartEnv(t)
+			se.base()
+			if code := se.run("run", "true"); code != 0 {
+				t.Fatalf("initial start: %d %s", code, se.out())
+			}
+			se.g.lost = true
+			se.g.ran = nil
+			name := vmname.Name(se.proj)
+			ask := se
+			if tc.answers != nil {
+				ask = &startEnv{testEnv: newTestEnv(t, se.fake, tc.answers...), g: se.g, home: se.home, proj: se.proj}
+				ask.state = se.state
+			}
+			code := ask.run(tc.args...)
+			if code != 1 || !strings.Contains(ask.out(), "the project share is not mounted") || !strings.Contains(ask.out(), "did not mount") {
+				t.Fatalf("lost, stays lost: %d %s", code, ask.out())
+			}
+			if strings.Count(se.fake.CallLog(), "\nstop "+name+"\n") != 1 || se.fake.VMs[name].Status != vm.Running {
+				t.Fatalf("expected one restart: %s\n%s", ask.out(), se.fake.CallLog())
+			}
+		})
+	}
+}
+
+func TestStartRepairsLostShareOnVMItJustStarted(t *testing.T) {
 	se := newStartEnv(t)
 	se.base()
-	se.run("run", "true")
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("initial start: %d %s", code, se.out())
+	}
+	name := vmname.Name(se.proj)
+	se.fake.VMs[name].Status = vm.Stopped
 	se.g.lost = true
 	code := se.run("run", "true")
-	if code != 1 || !strings.Contains(se.out(), "the project share is not mounted") || !strings.Contains(se.out(), "did not mount") {
-		t.Errorf("lost, stays lost: %d %s", code, se.out())
+	if code != 1 || !strings.Contains(se.out(), "repairing...") || !strings.Contains(se.out(), "did not mount") {
+		t.Fatalf("a VM this command started should still be repaired: %d %s", code, se.out())
 	}
-	if !strings.Contains(se.fake.CallLog(), "stop "+vmname.Name(se.proj)) {
-		t.Errorf("not restarted: %s", se.fake.CallLog())
+	if !strings.Contains(se.fake.CallLog(), "\nstop "+name+"\n") {
+		t.Fatalf("not restarted: %s", se.fake.CallLog())
+	}
+}
+
+func TestStartRepairFlagRemountsAndRuns(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("initial start: %d %s", code, se.out())
+	}
+	se.g.lost = true
+	se.g.ran = nil
+	name := vmname.Name(se.proj)
+	se.fake.ShellFunc = func(instance string, o vm.ShellOpts) int {
+		if len(o.Args) > 2 && o.Args[2] == probeScript && strings.Contains(se.fake.CallLog(), "\nstart "+name+"\n") {
+			se.g.lost = false
+		}
+		return se.g.shell(instance, o)
+	}
+	if code := se.run("--repair", "run", "true"); code != 0 || len(se.g.ran) == 0 {
+		t.Fatalf("command did not run after repair: %d %s", code, se.out())
+	}
+	if strings.Count(se.fake.CallLog(), "\nstop "+name+"\n") != 1 || se.fake.VMs[name].Status != vm.Running {
+		t.Fatalf("expected one restart: %s", se.fake.CallLog())
 	}
 }
 
