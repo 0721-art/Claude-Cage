@@ -114,6 +114,13 @@ export function ClaudeDesktop({
     };
   }, [screenVisible, status.vm_running, pollBlocked, status.job?.running]);
   useEffect(() => {
+    // Adopt a job that started between two status polls. Without this, a
+    // fast job can finish before its id is observed and jobID stays set.
+    if (ownJob && status.job?.running && status.job.id && jobID !== status.job.id) {
+      setJobID(status.job.id);
+    }
+  }, [ownJob, status.job?.id, status.job?.running, jobID]);
+  useEffect(() => {
     if (!jobID) return;
     if (status.job?.id === jobID) {
       seenJob.current = true;
