@@ -64,6 +64,7 @@ Page custom ShortcutOptionsPage ShortcutOptionsLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !include "CageInstallerOptions.nsh"
 Var StageDir
+Var StageError
 Var BackupDir
 Var ExistingInstall
 Var DesktopShortcutControl
@@ -520,8 +521,16 @@ Section "Cage" Main
   !insertmacro InstallPhase "creating_staging_directory"
   CreateDirectory "$0\"
   !insertmacro CreateCageStage "$0\" $StageDir
+  !insertmacro CreateCageStageFallback "$0\" $StageDir
   ${If} $StageDir == ""
-    StrCpy $HelperExit "cannot_create_staging_directory"
+    ; Keep the Win32 reason next to the phase so a blocked installation can be
+    ; told apart from a folder that is genuinely read-only.
+    ${If} $StageError == ""
+      StrCpy $HelperExit "cannot_create_staging_directory"
+    ${Else}
+      StrCpy $HelperExit "cannot_create_staging_directory/$StageError"
+    ${EndIf}
+    DetailPrint "staging directory: $StageError"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}
@@ -529,7 +538,7 @@ Section "Cage" Main
   SetOutPath "$StageDir"
   ${If} ${Errors}
     RMDir "$StageDir"
-    StrCpy $HelperExit "cannot_enter_staging_directory"
+    StrCpy $HelperExit "cannot_enter_staging_directory/$StageError"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}

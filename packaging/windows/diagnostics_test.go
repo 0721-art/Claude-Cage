@@ -95,3 +95,68 @@ func sectionBody(t *testing.T, text, name string) string {
 	}
 	return rest[:end]
 }
+
+// #1590: GetTempFileName and CreateDirectoryW can be denied to the installer
+// process on a drive that stays writable for the signed helper, which left
+// {"phase":"creating_staging_directory","helperExit":"cannot_create_staging_directory"}
+// without saying which Win32 step failed. The staging step records that step
+// and asks the helper for a directory before it aborts.
+func TestStagingFailureRecordsWin32StepAndAsksHelper(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if !strings.Contains(text, "Var StageError") {
+		t.Fatal("the staging failure reason needs a script variable")
+	}
+	section := sectionBody(t, text, `Section "Cage" Main`)
+	native := strings.Index(section, `!insertmacro CreateCageStage "$0\" $StageDir`)
+	fallback := strings.Index(section, `!insertmacro CreateCageStageFallback "$0\" $StageDir`)
+	abort := strings.Index(section, `Abort "$(CageSetupStage)"`)
+	if native < 0 || fallback < 0 || abort < 0 || !(native < fallback && fallback < abort) {
+		t.Fatal("the helper fallback must run after the native attempt and before the staging abort")
+	}
+	reason := section[native:abort]
+	if !strings.Contains(reason, `cannot_create_staging_directory/$StageError`) {
+		t.Fatal("a staging failure must keep the Win32 step in helperExit")
+	}
+	if !strings.Contains(reason, `${If} $StageError == ""`) {
+		t.Fatal("an empty reason must still produce the documented helperExit")
+	}
+
+	include, err := os.ReadFile("CageInstallerDirectory.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := string(include)
+	if !strings.Contains(directory, "?e'") {
+		t.Fatal("the native staging attempt must capture the error of its own Win32 call")
+	}
+	if !strings.Contains(directory, "gettempfilename:") || !strings.Contains(directory, "createdirectory:") {
+		t.Fatal("each failing Win32 step must be named in helperExit")
+	}
+	if !strings.Contains(directory, `-Operation create-staging`) {
+		t.Fatal("the fallback must use the signed installation helper")
+	}
+	if !strings.Contains(directory, `${FileExists} "$PLUGINSDIR\installation-files.ps1"`) {
+		t.Fatal("the fallback must not run before the helper is unpacked")
+	}
+
+	helper, err := os.ReadFile("installation-files.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(helper)
+	if !strings.Contains(script, "'recover-rollback', 'create-staging', 'uninstall'") {
+		t.Fatal("create-staging must be an accepted helper operation")
+	}
+	branch := strings.Index(script, "} elseif ($Operation -eq 'create-staging') {")
+	uninstall := strings.Index(script, "} else {\n    # The payload list comes from this uninstaller")
+	if branch < 0 || uninstall < 0 || branch > uninstall {
+		t.Fatal("create-staging must be handled before the uninstall branch")
+	}
+	if !strings.Contains(script[branch:uninstall], "cage-stage-") {
+		t.Fatal("create-staging must use a name the installer never reuses")
+	}
+}

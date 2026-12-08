@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'verify-rollback', 'recover-rollback', 'uninstall', 'detach', 'attach', 'lock-key')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'verify-rollback', 'recover-rollback', 'create-staging', 'uninstall', 'detach', 'attach', 'lock-key')][string]$Operation,
     [Parameter(Mandatory)][string]$Target,
     [string]$Source,
     [string]$Receipt,
@@ -610,6 +610,20 @@ if ($Operation -eq 'prepare') {
     try { $hash = Stream-Hash $receiptStream } finally { $receiptStream.Dispose() }
     Remove-MatchingFile (Split-Path $Receipt -Parent) (Split-Path $Receipt -Leaf) $hash
     if (Test-Path -LiteralPath $Receipt) { throw '安装回执在完成期间发生变化，已保留待核对。' }
+} elseif ($Operation -eq 'create-staging') {
+    # Endpoint protection can deny GetTempFileName and CreateDirectoryW to the
+    # installer process even when the parent folder is writable for a signed
+    # helper (#1590). Creating the staging directory here keeps it in the same
+    # parent, so the later transaction still moves files on one volume.
+    $diagnosticStep = 'creating_staging_directory'
+    $parent = $Target
+    if ($parent -match '^[A-Za-z]:$') { $parent = $parent + '\' }
+    $parent = [IO.Path]::GetFullPath($parent)
+    if (!(Test-Path -LiteralPath $parent -PathType Container)) { throw ('暂存目录的父目录不存在：' + $parent) }
+    $candidate = Join-Path $parent ('cage-stage-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($candidate) | Out-Null
+    if (![IO.Directory]::Exists($candidate)) { throw ('无法在暂存目录的父目录中创建目录：' + $parent) }
+    [Console]::Out.Write($candidate)
 } else {
     # The payload list comes from this uninstaller's embedded build manifest.
     $diagnosticStep = 'reading_uninstall_manifest'
