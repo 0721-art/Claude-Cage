@@ -767,6 +767,55 @@ test("releasing native input cancels the active composition before its late end 
   }
 });
 
+test("Linux IBus ASCII commits use keysyms and Chinese commits stay text", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  const f = fixture(true, true, {
+    ...clock,
+    claudeDesktop: true,
+    surface: {
+      width: 800,
+      height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    },
+    caretRect: async () => ({ available: true, context: "a".repeat(32), rect: [240, 120, 0, 24] }),
+    native: async (name, value) => {
+      if (name === "remoteInput") calls.push(value);
+      return true;
+    },
+  });
+  const emit = (owner, detail) => f.win.dispatchEvent(new CustomEvent("cage-native-input", {
+    detail: { owner, ...detail },
+  }));
+  try {
+    f.win.cageNativeIMEAvailable = true;
+    f.win.cageLinuxBridgeInit = "origin-valid";
+    f.rfb.focus();
+    await clock.advance(0);
+    const { owner } = calls[0];
+    emit(owner, { kind: "input", text: "a1 ?" });
+    assert.deepEqual(f.keys, [
+      [97, "Commit97", true], [97, "Commit97", false],
+      [49, "Commit49", true], [49, "Commit49", false],
+      [32, "Commit32", true], [32, "Commit32", false],
+      [63, "Commit63", true], [63, "Commit63", false],
+    ]);
+    assert.deepEqual(f.texts, []);
+    emit(owner, { kind: "input", text: "你好" });
+    assert.deepEqual(f.texts, ["你好"]);
+    emit(owner, { kind: "compositionstart" });
+    emit(owner, { kind: "compositionend", text: "中" });
+    await Promise.resolve();
+    assert.equal(f.compositions.at(-1)?.mode, "commit");
+    assert.equal(f.compositions.at(-1)?.text, "中");
+    f.win.cageLinuxBridgeInit = undefined;
+    emit(owner, { kind: "input", text: "b" });
+    assert.deepEqual(f.texts, ["你好", "b"]);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test("caret readings back off while the viewer is quiet and resume with input", async () => {
   const clock = fakeClock();
   let readings = 0;

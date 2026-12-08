@@ -1,4 +1,5 @@
-/* Host GTK input context. Guest text and surrounding content are never read. */
+/* Host GTK input context. Guest text is never read. Surrounding-text queries
+ * are answered empty immediately so IBus does not block a printable key. */
 typedef struct {
     GtkIMContext *context;
     WebKitWebView *web;
@@ -94,6 +95,12 @@ static gboolean input_focus_out(GtkWidget *widget, GdkEventFocus *event, gpointe
     return FALSE;
 }
 
+static gboolean input_retrieve_surrounding(GtkIMContext *context, gpointer data) {
+    (void)data;
+    gtk_im_context_set_surrounding(context, "", 0, 0);
+    return TRUE;
+}
+
 static void input_initialize(WebKitWebView *web) {
     if (native_input.end_idle) { g_source_remove(native_input.end_idle); native_input.end_idle = 0; }
     native_input.composing = FALSE;
@@ -105,6 +112,7 @@ static void input_initialize(WebKitWebView *web) {
     g_signal_connect(native_input.context, "preedit-changed", G_CALLBACK(input_preedit), NULL);
     g_signal_connect(native_input.context, "preedit-end", G_CALLBACK(input_preedit_end), NULL);
     g_signal_connect(native_input.context, "commit", G_CALLBACK(input_commit), NULL);
+    g_signal_connect(native_input.context, "retrieve-surrounding", G_CALLBACK(input_retrieve_surrounding), NULL);
     g_signal_connect(web, "key-press-event", G_CALLBACK(input_key), NULL);
     g_signal_connect(web, "key-release-event", G_CALLBACK(input_key), NULL);
     g_signal_connect(web, "focus-out-event", G_CALLBACK(input_focus_out), NULL);
@@ -117,6 +125,7 @@ static gboolean input_handle(JsonObject *request) {
     if (!strcmp(operation, "activate")) {
         if (g_strcmp0(owner, native_input.owner)) { input_cancel(); g_free(native_input.owner); native_input.owner = g_strdup(owner); }
         gtk_im_context_set_client_window(native_input.context, gtk_widget_get_window(GTK_WIDGET(native_input.web)));
+        gtk_im_context_set_surrounding(native_input.context, "", 0, 0);
         gtk_im_context_focus_in(native_input.context);
     } else if (g_strcmp0(owner, native_input.owner)) return FALSE;
     if (!strcmp(operation, "activate") || !strcmp(operation, "caret")) {

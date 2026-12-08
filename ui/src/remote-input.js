@@ -427,6 +427,22 @@ export function installRemoteInput(
       cancelCopy();
     }
   });
+  const commitLinuxAscii = (text) => {
+    if (window.cageLinuxBridgeInit !== "origin-valid" || !text) return false;
+    const chars = [...text];
+    if (chars.some((ch) => {
+      const code = ch.codePointAt(0);
+      return code < 32 || code > 126;
+    })) return false;
+    acted();
+    for (const ch of chars) {
+      const sym = ch.codePointAt(0);
+      const code = "Commit" + sym;
+      transport.sendKey(sym, code, true);
+      transport.sendKey(sym, code, false);
+    }
+    return true;
+  };
   on(window, "cage-native-input", (event) => {
     const value = event.detail;
     if (disposed || !value || value.owner !== nativeOwner) return;
@@ -444,7 +460,14 @@ export function installRemoteInput(
       showPreedit();
       queueComposition({ mode: "update", text: value.text, selectionStart: value.selectionStart, selectionEnd: value.selectionEnd });
     } else if (value.kind === "compositionend") endComposition(value.text || "");
-    else if (value.kind === "input") { if (!answerSymbol(value.text || "")) commit(value.text); }
+    else if (value.kind === "input") {
+      const text = value.text || "";
+      // GTK IBus delivers a printable key as commit text, not a key event.
+      // ASCII keysyms reach the guest on the same path as Backspace. A
+      // non-ASCII commit, including Chinese, stays text: Xvnc drops those
+      // keysyms. Other hosts already choose key events or committed text.
+      if (!answerSymbol(text) && !commitLinuxAscii(text)) commit(text);
+    }
     else if (["keydown", "keyup"].includes(value.kind)) {
       const key = new KeyboardEvent(value.kind, { ...value, bubbles: true, cancelable: true });
       key.cageNativeTextKey = value.textKey;

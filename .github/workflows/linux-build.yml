@@ -116,6 +116,7 @@ jobs:
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/desktop-history.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/display-governor.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/shared-clipboard.test.py
+          runuser -u cage -- uv run --no-project --python 3.11 internal/cage/native-ime.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/workbench/cache_maintenance_test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/workbench/host_tools_config_test.py
           runuser -u cage -- uv run --no-project --python 3.11 scripts/bench-guest-probe.test.py
