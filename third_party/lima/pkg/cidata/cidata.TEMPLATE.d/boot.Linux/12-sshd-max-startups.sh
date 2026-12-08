@@ -7,13 +7,32 @@
 # (port forwards, file sharing, plugins and readiness checks). With the
 # default MaxStartups 10:30:100, sshd randomly drops new connections once ten
 # are unauthenticated, and the host sees "exit status 255".
+#
+# Health checks and reconnects can also reach sshd and be cancelled before
+# userauth when the guest is slow to answer. OpenSSH then adds its noauth
+# penalty and can refuse that source for minutes. Only that penalty is
+# turned off. Crash, authentication-failure, invalid-user, grace and
+# refuse penalties stay at sshd's defaults; "PerSourcePenalties no" is not
+# used, because it would disable those checks too. Guests whose sshd does
+# not implement the keyword keep MaxStartups alone.
 
 set -eux
 
 [ -d /etc/ssh/sshd_config.d ] || exit 0
 
 conf=/etc/ssh/sshd_config.d/10-max-startups.conf
-want="MaxStartups 64:30:128"
+base="MaxStartups 64:30:128"
+want="$base"
+sshd_bin=""
+if command -v sshd >/dev/null 2>&1; then
+	sshd_bin=$(command -v sshd)
+elif [ -x /usr/sbin/sshd ]; then
+	sshd_bin=/usr/sbin/sshd
+fi
+if [ -n "$sshd_bin" ] && "$sshd_bin" -T 2>/dev/null | grep -q '^persourcepenalties '; then
+	want="$base
+PerSourcePenalties noauth:0"
+fi
 if [ "$(cat "$conf" 2>/dev/null)" = "$want" ]; then
 	exit 0
 fi

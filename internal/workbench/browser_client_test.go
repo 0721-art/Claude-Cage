@@ -164,6 +164,32 @@ func TestBrowserSubscriptionCancellationKeepsClientUsable(t *testing.T) {
 	}
 }
 
+func TestBrowserClientLogsControllerAuthSeparately(t *testing.T) {
+	profile := t.TempDir()
+	previous := diagnostics.Default()
+	diagnostics.SetDefault(diagnostics.New(profile))
+	t.Cleanup(func() { diagnostics.SetDefault(previous) })
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "token rejected", http.StatusUnauthorized)
+	}))
+	defer guest.Close()
+	client := localBrowserClient(t, context.Background(), guest)
+	if _, err := client.request(context.Background(), "token", http.MethodGet, "/health?token=secret-value", nil); err == nil {
+		t.Fatal("expected the controller to reject the token")
+	}
+	log, err := os.ReadFile(filepath.Join(profile, "logs", "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(log)
+	if !strings.Contains(text, "operation=/health stage=controller_auth http=401") {
+		t.Fatalf("controller auth was not named: %s", text)
+	}
+	if strings.Contains(text, "stage=ssh_handshake") || strings.Contains(text, "secret-value") || strings.Contains(text, "token rejected") {
+		t.Fatalf("controller auth was recorded as an SSH handshake or leaked the response: %s", text)
+	}
+}
+
 func TestBrowserClientLogsAllowlistedReasonOnly(t *testing.T) {
 	profile := t.TempDir()
 	previous := diagnostics.Default()

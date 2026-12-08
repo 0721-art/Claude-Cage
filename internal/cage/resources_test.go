@@ -16,6 +16,24 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
+func TestResourceProbeDelayGrowsOnlyAfterPreauthTimeout(t *testing.T) {
+	previousUnit, previousMax := resourceProbeBackoffUnit, resourceProbeBackoffMax
+	resourceProbeBackoffUnit, resourceProbeBackoffMax = 2*time.Second, 15*time.Second
+	t.Cleanup(func() { resourceProbeBackoffUnit, resourceProbeBackoffMax = previousUnit, previousMax })
+	if resourceProbeDelay(1) != 2*time.Second || resourceProbeDelay(2) != 4*time.Second || resourceProbeDelay(3) != 8*time.Second || resourceProbeDelay(6) != 15*time.Second {
+		t.Fatalf("delays = %s %s %s %s", resourceProbeDelay(1), resourceProbeDelay(2), resourceProbeDelay(3), resourceProbeDelay(6))
+	}
+	if resourceProbePreauth(errors.New("resource probe execution failed: exit status 255")) {
+		t.Fatal("a command that ran was treated as a pre-auth disconnect")
+	}
+	if !resourceProbePreauth(fmt.Errorf("resource probe read: %w; stderr=", context.DeadlineExceeded)) {
+		t.Fatal("a probe killed at its deadline was not a pre-auth timeout")
+	}
+	if resourceProbePreauth(context.Canceled) {
+		t.Fatal("shutdown was treated as a pre-auth timeout")
+	}
+}
+
 func TestResourceLimitsUseExistingHostShare(t *testing.T) {
 	oldMem, oldCPU := host.MemGiB, host.CPUs
 	t.Cleanup(func() { host.MemGiB, host.CPUs = oldMem, oldCPU })

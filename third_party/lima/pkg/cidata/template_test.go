@@ -391,7 +391,13 @@ func TestTemplateRaisesSSHDMaxStartups(t *testing.T) {
 		}
 		b, err := io.ReadAll(f.Reader)
 		assert.NilError(t, err)
-		assert.Assert(t, strings.Contains(string(b), "MaxStartups 64:30:128"))
+		script := string(b)
+		assert.Assert(t, strings.Contains(script, "MaxStartups 64:30:128"))
+		// Cancelled management handshakes must not accumulate a noauth ban.
+		// The other penalty classes stay enabled.
+		assert.Assert(t, strings.Contains(script, "PerSourcePenalties noauth:0"))
+		assert.Assert(t, !strings.Contains(script, "PerSourcePenalties no\n"))
+		assert.Assert(t, !strings.Contains(script, "authfail:0"))
 		return
 	}
 	var paths []string

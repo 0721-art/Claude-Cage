@@ -120,6 +120,12 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		return nil, errors.New(browserOperation(path) + "失败：浏览器返回的数据超过 1 MiB，已停止读取。请关闭不再使用的标签页或扩展后再试；持续出现时导出诊断包。")
 	}
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusUnauthorized {
+			// The controller rejected the bearer token after SSH had already
+			// authenticated. Keep this distinct from an sshd handshake refusal.
+			route, _, _ := strings.Cut(path, "?")
+			diagnostics.Log("warn", "browser", "operation="+route+" stage=controller_auth http=401")
+		}
 		var result struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`

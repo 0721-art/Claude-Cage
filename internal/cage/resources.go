@@ -242,6 +242,37 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 	return max(desired, p.target-step)
 }
 
+// resourceProbeBackoffUnit is the first pause after a probe SSH handshake
+// dies at its deadline. Later stalls double it, up to resourceProbeBackoffMax.
+var (
+	resourceProbeBackoffUnit = 2 * time.Second
+	resourceProbeBackoffMax  = 15 * time.Second
+)
+
+func resourceProbeDelay(streak int) time.Duration {
+	if streak < 1 {
+		return 0
+	}
+	delay := resourceProbeBackoffUnit
+	for i := 1; i < streak; i++ {
+		if delay > resourceProbeBackoffMax/2 {
+			return resourceProbeBackoffMax
+		}
+		delay *= 2
+	}
+	if delay > resourceProbeBackoffMax {
+		return resourceProbeBackoffMax
+	}
+	return delay
+}
+
+// resourceProbePreauth is a probe whose SSH process was killed at the
+// deadline. A command that ran and exited is a guest failure, not a
+// handshake the guest sshd will penalise.
+func resourceProbePreauth(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
 // StartResourceManager belongs to the VM hostagent, so closing a window cannot
 // strand a small balloon target. stop joins the loop before the driver stops.
 func StartResourceManager(parent context.Context, dir string, maximum uint64, cpus int, read func(context.Context, string) ([]byte, error), set func(context.Context, uint64) error) func() {
@@ -258,6 +289,8 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 		var previous ResourceSample
 		var bootTotal uint64
 		var lastError string
+		var preauthStreak int
+		var nextProbe time.Time
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -265,6 +298,12 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			}
+			// A timed-out probe closes its SSH session. The next observation
+			// opens a new handshake, and a slow guest drops that before
+			// userauth. Wait instead of doing so on the 2s tick.
+			if !nextProbe.IsZero() && time.Now().Before(nextProbe) {
+				continue
 			}
 			probeCtx, finish := context.WithTimeout(ctx, 3*time.Second)
 			data, err := read(probeCtx, resourceProbe)
@@ -293,6 +332,16 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 				}
 			}
 			now := time.Now()
+			if err != nil && resourceProbePreauth(err) {
+				preauthStreak++
+				nextProbe = now.Add(resourceProbeDelay(preauthStreak))
+				if preauthStreak == 1 {
+					diagnostics.Log("warn", "resources", "ssh refusal stage=ssh_handshake action=backoff")
+				}
+			} else if err == nil {
+				preauthStreak = 0
+				nextProbe = time.Time{}
+			}
 			detail := ""
 			status.UpdatedAt, status.HostPressure = now, host.MemoryPressure()
 			target := p.target

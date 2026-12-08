@@ -1,0 +1,65 @@
+Disable sshd's noauth penalty for cancelled management handshakes.
+
+Health checks and reconnects can reach the guest sshd and disconnect before
+userauth. OpenSSH's noauth penalty then refuses that source for minutes.
+Set only noauth to zero when this sshd supports PerSourcePenalties. Crash,
+authentication-failure, invalid-user, grace and refuse penalties stay at
+their defaults.
+
+diff --git a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
+index ff92260f..a0bfe8d7 100644
+--- a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
++++ b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
+@@ -7,13 +7,32 @@
+ # (port forwards, file sharing, plugins and readiness checks). With the
+ # default MaxStartups 10:30:100, sshd randomly drops new connections once ten
+ # are unauthenticated, and the host sees "exit status 255".
++#
++# Health checks and reconnects can also reach sshd and be cancelled before
++# userauth when the guest is slow to answer. OpenSSH then adds its noauth
++# penalty and can refuse that source for minutes. Only that penalty is
++# turned off. Crash, authentication-failure, invalid-user, grace and
++# refuse penalties stay at sshd's defaults; "PerSourcePenalties no" is not
++# used, because it would disable those checks too. Guests whose sshd does
++# not implement the keyword keep MaxStartups alone.
+ 
+ set -eux
+ 
+ [ -d /etc/ssh/sshd_config.d ] || exit 0
+ 
+ conf=/etc/ssh/sshd_config.d/10-max-startups.conf
+-want="MaxStartups 64:30:128"
++base="MaxStartups 64:30:128"
++want="$base"
++sshd_bin=""
++if command -v sshd >/dev/null 2>&1; then
++	sshd_bin=$(command -v sshd)
++elif [ -x /usr/sbin/sshd ]; then
++	sshd_bin=/usr/sbin/sshd
++fi
++if [ -n "$sshd_bin" ] && "$sshd_bin" -T 2>/dev/null | grep -q '^persourcepenalties '; then
++	want="$base
++PerSourcePenalties noauth:0"
++fi
+ if [ "$(cat "$conf" 2>/dev/null)" = "$want" ]; then
+ 	exit 0
+ fi
+diff --git a/pkg/cidata/template_test.go b/pkg/cidata/template_test.go
+index f4a40fe8..0634ca55 100644
+--- a/pkg/cidata/template_test.go
++++ b/pkg/cidata/template_test.go
+@@ -391,7 +391,13 @@ func TestTemplateRaisesSSHDMaxStartups(t *testing.T) {
+ 		}
+ 		b, err := io.ReadAll(f.Reader)
+ 		assert.NilError(t, err)
+-		assert.Assert(t, strings.Contains(string(b), "MaxStartups 64:30:128"))
++		script := string(b)
++		assert.Assert(t, strings.Contains(script, "MaxStartups 64:30:128"))
++		// Cancelled management handshakes must not accumulate a noauth ban.
++		// The other penalty classes stay enabled.
++		assert.Assert(t, strings.Contains(script, "PerSourcePenalties noauth:0"))
++		assert.Assert(t, !strings.Contains(script, "PerSourcePenalties no\n"))
++		assert.Assert(t, !strings.Contains(script, "authfail:0"))
+ 		return
+ 	}
+ 	var paths []string
