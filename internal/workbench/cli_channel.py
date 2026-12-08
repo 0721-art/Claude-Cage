@@ -273,6 +273,13 @@ def auto_title_from_row(row):
     return candidate[:40] if candidate.strip() else ""
 
 
+def conversation_turn(row):
+    # Claude Code appends api-request-blob snapshots that repeat message.role
+    # and content, including tool_use blocks that already have a tool_result.
+    # Dialogue state comes only from assistant and user turns.
+    return row.get("type") in ("assistant", "user")
+
+
 def update_tools(turn, role, content):
     if not isinstance(content, list):
         return
@@ -348,6 +355,8 @@ def transcript(path):
             if not key or key in seen:
                 continue
             seen.add(key)
+            if not conversation_turn(row):
+                continue
             message = row.get("message") or {}
             if turns:
                 update_tools(turns[-1], row.get("type"), message.get("content"))
@@ -969,6 +978,8 @@ def prepare_account_switch(request):
         # project; history from an unrelated project is still refused.
         if row.get("cwd") and not workspace_within(row["cwd"], workspace):
             raise ValueError("历史项目与当前项目不一致")
+        if not conversation_turn(row):
+            continue
         blocks = (row.get("message") or {}).get("content", [])
         if not isinstance(blocks, list):
             continue
