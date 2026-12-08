@@ -45,7 +45,6 @@ import androidx.webkit.WebViewFeature;
 import androidx.webkit.ScriptHandler;
 
 public final class MainActivity extends Activity {
-    private static final int PICK_INVITATION = 41;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences trust;
     private HostCredentials credentials;
@@ -89,8 +88,6 @@ public final class MainActivity extends Activity {
     private int lifecycleGeneration;
     private MobileTheme palette;
     private SharedPreferences appearance;
-    private static final int SCAN = 42;
-    private static final int PICK_WEB_MEDIA = 43;
     private ValueCallback<Uri[]> webFileChooser;
 
     private void clearWebFileChooser() {
@@ -397,7 +394,7 @@ public final class MainActivity extends Activity {
         if (!code) {
             form.addView(image("pair_devices"), -1, dp(112));
             label(getString(R.string.pair_on_computer), 14);
-            button(form, getString(R.string.scan_to_connect), true, v -> startActivityForResult(new Intent(this, ScanActivity.class), SCAN));
+            button(form, getString(R.string.scan_to_connect), true, v -> startActivityForResult(new Intent(this, ScanActivity.class), RequestCodes.SCAN));
             button(form, getString(R.string.use_pair_code), false, v -> showPair(true));
         } else {
             label(getString(R.string.paste_code_hint), 15);
@@ -550,7 +547,7 @@ public final class MainActivity extends Activity {
             credentials.saved() ? getString(R.string.host_already_saved) : getString(R.string.import_connection_hint), 14);
         button(form, getString(R.string.import_connection), false, v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-            startActivityForResult(intent, PICK_INVITATION);
+            startActivityForResult(intent, RequestCodes.PICK_INVITATION);
         });
         connect = button(form, credentials.saved() ? getString(R.string.reconnect) : getString(R.string.connect_workspace), false, v -> connect());
         statusView();
@@ -590,12 +587,12 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (updates.onResult(code, result)) return;
-        if (code == SCAN) {
+        if (code == RequestCodes.SCAN) {
             if(result==RESULT_OK && data!=null) pairScan(data.getStringExtra("code"));
             else if(data!=null && data.hasExtra("error"))status.setText(data.getStringExtra("error"));
             return;
         }
-        if (code == PICK_WEB_MEDIA) {
+        if (code == RequestCodes.PICK_WEB_MEDIA) {
             ValueCallback<Uri[]> callback = webFileChooser;
             webFileChooser = null;
             if (callback == null) return;
@@ -613,7 +610,7 @@ public final class MainActivity extends Activity {
             callback.onReceiveValue(uris);
             return;
         }
-        if (code != PICK_INVITATION || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (code != RequestCodes.PICK_INVITATION || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri file = data.getData();
         if (!"content".equals(file.getScheme())) { status.setText(getString(R.string.pick_invitation_file)); return; }
         int attempt = ++generation;
@@ -802,7 +799,7 @@ public final class MainActivity extends Activity {
                     intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 }
                 try {
-                    startActivityForResult(Intent.createChooser(intent, getString(R.string.pick_image)), PICK_WEB_MEDIA);
+                    startActivityForResult(Intent.createChooser(intent, getString(R.string.pick_image)), RequestCodes.PICK_WEB_MEDIA);
                     return true;
                 } catch (Exception e) {
                     clearWebFileChooser();
