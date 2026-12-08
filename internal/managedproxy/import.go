@@ -87,7 +87,10 @@ func parseSourceNodes(data []byte, sourceID string, relays map[string]*RelayGrou
 		return nil, nil, errors.New("配置需要包含 1–3000 个 proxies 节点；仅含远程 provider 的配置请改为导入节点订阅链接")
 	}
 	types := map[string]bool{}
-	for _, k := range strings.Fields("http socks5 ss ssr vmess vless trojan hysteria hysteria2 tuic anytls mieru ssh") {
+	// wireguard, including amnezia-wg-option, is parsed by the bundled core.
+	// Surge's [WireGuard] section stays unsupported until that segment can be
+	// converted into one of these inline nodes.
+	for _, k := range strings.Fields("http socks5 ss ssr vmess vless trojan hysteria hysteria2 tuic anytls mieru ssh wireguard") {
 		types[k] = true
 	}
 	counts := map[string]int{}
@@ -148,7 +151,9 @@ func parseSourceNodes(data []byte, sourceID string, relays map[string]*RelayGrou
 				issue.Reason = err.Error()
 			} else if typ == "ssh" && sshPrivateKeyPath(p) {
 				issue.Reason = "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件"
-			} else if unsafeOption(withoutSSHPrivateKey(p)) {
+			} else if err := normalizeWireGuardPrivateKey(typ, p); err != nil {
+				issue.Reason = err.Error()
+			} else if privateKeyDisallowed(typ, p) || unsafeOption(withoutProtocolPrivateKey(typ, p)) {
 				issue.Reason = "节点不能引用本机文件、网络接口或额外路由"
 			} else if err := checkECHOptions(p); err != nil {
 				issue.Reason = err.Error()
@@ -179,7 +184,13 @@ func parseSourceNodes(data []byte, sourceID string, relays map[string]*RelayGrou
 	byID := map[string]Node{}
 	for _, n := range candidates {
 		p := n.Config
-		p["name"], p["udp"] = n.ID, false
+		// udp selects forwarding inside the core. WireGuard's handshake is UDP,
+		// so an explicit true on that type is kept. Every other protocol stays
+		// TCP-only. Guest public UDP is still blocked by the gate.
+		if n.Type != "wireguard" || p["udp"] != true {
+			p["udp"] = false
+		}
+		p["name"] = n.ID
 		if v, exists := p["dialer-proxy"]; exists {
 			name, _ := v.(string)
 			target := names[name]
@@ -455,6 +466,21 @@ func normalizeImportKeys(p map[string]any, keys ...string) error {
 	return nil
 }
 
+// normalizeWireGuardPrivateKey requires an inline 32-byte key and collapses
+// case and underscore spellings of private-key. Other protocols are unchanged.
+func normalizeWireGuardPrivateKey(typ string, p map[string]any) error {
+	if typ != "wireguard" {
+		return nil
+	}
+	if err := normalizeImportKeys(p, "private-key"); err != nil {
+		return err
+	}
+	if !inlineWireGuardPrivateKey(p["private-key"]) {
+		return errors.New("WireGuard 节点的 private-key 必须是内联的 32 字节标准 Base64，不能引用本机文件")
+	}
+	return nil
+}
+
 // The core reads private-key as a file path unless the value contains
 // "PRIVATE KEY". Only inline key content keeps imports away from local files.
 func sshPrivateKeyPath(p map[string]any) bool {
@@ -469,10 +495,13 @@ func sshPrivateKeyPath(p map[string]any) bool {
 	return !ok || !strings.Contains(key, "PRIVATE KEY")
 }
 
-// withoutSSHPrivateKey exempts only an SSH node's inline top-level key from the
-// file checks; nested options and every other protocol keep the full checks.
-func withoutSSHPrivateKey(p map[string]any) map[string]any {
-	if p["type"] != "ssh" {
+// withoutProtocolPrivateKey exempts only the one inline key a protocol may
+// carry: an SSH PEM, or a WireGuard 32-byte key, both at the top level.
+// Nested keys and every other protocol keep the full checks. The core's TLS
+// loader reads a non-PEM private-key as a file path, so a WireGuard-shaped
+// value is still rejected on those protocols.
+func withoutProtocolPrivateKey(typ string, p map[string]any) map[string]any {
+	if typ != "ssh" && typ != "wireguard" {
 		return p
 	}
 	if _, exists := p["private-key"]; !exists {
@@ -481,6 +510,35 @@ func withoutSSHPrivateKey(p map[string]any) map[string]any {
 	clone := maps.Clone(p)
 	delete(clone, "private-key")
 	return clone
+}
+
+func privateKeyDisallowed(typ string, p map[string]any) bool {
+	return containsPrivateKey(withoutProtocolPrivateKey(typ, p))
+}
+
+func containsPrivateKey(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for key, child := range x {
+			if optionKey(key) == "private-key" || containsPrivateKey(child) {
+				return true
+			}
+		}
+	case map[any]any:
+		for key, child := range x {
+			name, _ := key.(string)
+			if optionKey(name) == "private-key" || containsPrivateKey(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if containsPrivateKey(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func normalizeHysteria2(p map[string]any) error {

@@ -4,6 +4,7 @@ package managedproxy
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -386,10 +387,61 @@ func unsafeField(key string, value any) bool {
 		return true
 	}
 	switch key {
-	case "ca", "certificate", "private-key", "interface-name", "routing-mark":
+	case "ca", "certificate", "interface-name", "routing-mark":
 		return true
+	case "private-key":
+		// An inline WireGuard key is 32 bytes of standard Base64. The bundled
+		// core decodes that form and does not open it. Path-like and
+		// wrong-length values are still file references. Other protocols cannot
+		// carry this field: their TLS loader reads a non-PEM value as a path.
+		return !inlineWireGuardPrivateKey(value)
 	}
 	return unsafeOption(value)
+}
+
+// inlineWireGuardPrivateKey reports whether value is an inline WireGuard
+// private key: exactly 32 bytes of canonical standard Base64. The bundled
+// core decodes private-key with base64.StdEncoding and does not read a file.
+//
+// Path-like values and values that do not decode to 32 bytes are rejected.
+// '/' is in the standard Base64 alphabet, so a canonical key is accepted even
+// when it contains '/' or starts with '/'. A file path is not that key.
+func inlineWireGuardPrivateKey(value any) bool {
+	key, ok := value.(string)
+	if !ok || wireGuardPrivateKeyPathLike(key) {
+		return false
+	}
+	return canonicalWireGuardPrivateKey(key)
+}
+
+func canonicalWireGuardPrivateKey(key string) bool {
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(raw) != 32 {
+		return false
+	}
+	return base64.StdEncoding.EncodeToString(raw) == key
+}
+
+// wireGuardPrivateKeyPathLike reports file references. '/' is in the standard
+// Base64 alphabet, including as the first character of a canonical key, so a
+// slash alone is not a path. Dot-relative and home paths, Windows paths,
+// values containing '.' or '\', and any other slash that is not part of a
+// canonical 32-byte key are paths.
+func wireGuardPrivateKeyPathLike(key string) bool {
+	if key == "" {
+		return false
+	}
+	if strings.ContainsAny(key, `.\`) || strings.HasPrefix(key, "~") {
+		return true
+	}
+	if len(key) >= 3 && key[1] == ':' && (key[2] == '/' || key[2] == '\\') &&
+		((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= 'a' && key[0] <= 'z')) {
+		return true
+	}
+	if strings.Contains(key, "/") && !canonicalWireGuardPrivateKey(key) {
+		return true
+	}
+	return false
 }
 
 // Route returns the actual hops from entry to exit. Explicit UI chains override
