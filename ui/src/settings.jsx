@@ -132,17 +132,17 @@ export function SettingsPanel({
     [jobId, setJobId] = useState(""),
     [submitting, setSubmitting] = useState(false);
   const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
-  const changed =
-    JSON.stringify({
-      ...draft,
+  const [hostNICs, setHostNICs] = useState([]);
+  const settingsSnapshot = (value) => {
+    const copy = {
+      ...value,
       browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(draft.exit_policy),
-    }) !==
-    JSON.stringify({
-      ...current,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(current.exit_policy),
-    });
+      exit_policy: canonicalExitPolicy(value.exit_policy),
+    };
+    if (!copy.egress_interface) delete copy.egress_interface;
+    return JSON.stringify(copy);
+  };
+  const changed = settingsSnapshot(draft) !== settingsSnapshot(current);
   const environmentChanged = [
     "dns_url",
     "dns_fallback_urls",
@@ -186,6 +186,20 @@ export function SettingsPanel({
     )
       onClose();
   };
+  useEffect(() => {
+    if (section !== "network") return undefined;
+    let cancelled = false;
+    api("/host/interfaces")
+      .then((result) => {
+        if (!cancelled) setHostNICs(Array.isArray(result?.interfaces) ? result.interfaces : []);
+      })
+      .catch(() => {
+        if (!cancelled) setHostNICs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section]);
   useEffect(() => {
     if (jobId && status.job?.id === jobId && !status.job.running) {
       setJobId("");
@@ -273,6 +287,11 @@ export function SettingsPanel({
     contentRef.current?.scrollTo(0, 0);
   }, [section]);
   const currentLoc = probe || status.location;
+  const egressValue = draft.egress_interface || "";
+  const egressNICOptions =
+    !egressValue || hostNICs.some((nic) => nic.name === egressValue)
+      ? hostNICs
+      : [{ name: egressValue }, ...hostNICs];
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -356,6 +375,30 @@ export function SettingsPanel({
                     await onSaved();
                   }}
                 />
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-copy">
+                      <strong>{tr("出口网卡")}</strong>
+                      <small>
+                        {tr("代理核心经此网卡连接节点。默认自动按主机路由选择。手动指定的网卡不存在、未启用或没有 IPv4 时，外网保持关闭，不会改用其他网卡。")}
+                      </small>
+                    </div>
+                    <div className="settings-row-control settings-row-control--wide">
+                      <InlineSelect
+                        aria-label={tr("出口网卡")}
+                        value={egressValue}
+                        onValueChange={(next) => update("egress_interface", next)}
+                      >
+                        <option value="">{tr("自动")}</option>
+                        {egressNICOptions.map((nic) => (
+                          <option key={nic.name} value={nic.name}>
+                            {nic.name}
+                          </option>
+                        ))}
+                      </InlineSelect>
+                    </div>
+                  </div>
+                </div>
                 <div className="settings-card settings-exit-card">
                   <div className="settings-row">
                     <div className="settings-row-copy">

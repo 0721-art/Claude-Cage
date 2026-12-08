@@ -168,7 +168,7 @@ func stopWindowsCoreAfterFailure(profile string, cause error) error {
 }
 
 func startWindowsCore(ctx context.Context, profile string, s Store) error {
-	name, err := PhysicalInterface(ctx)
+	name, err := EgressInterface(ctx, profile)
 	if err != nil {
 		return err
 	}

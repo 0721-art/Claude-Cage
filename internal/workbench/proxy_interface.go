@@ -19,6 +19,7 @@ var physicalProxyInterface = managedproxy.PhysicalInterface
 var proxyBindingMatches = managedproxy.BindingMatches
 var proxyInterfaceAvailable = managedproxy.InterfaceAvailable
 var proxyInterfaceCoreRunning = managedproxy.Running
+var requireEgressInterface = managedproxy.RequireEgressInterface
 
 type proxyInterfaceObservation struct {
 	name, configuration, jobID string
@@ -49,6 +50,24 @@ type proxyBindingCheck struct {
 type proxyBindingCall struct {
 	done chan struct{}
 	err  error
+}
+
+// proxyEgressInterface is the NIC the core should be bound to. Automatic
+// selection uses the host route. A manual choice is accepted only when that
+// NIC is up and has a routable IPv4 address; otherwise the error is returned
+// and no other NIC is substituted.
+func (s *Server) proxyEgressInterface(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	selected := s.preferences.EgressInterface
+	s.mu.Unlock()
+	selected, err := managedproxy.NormalizeEgressInterface(selected)
+	if err != nil {
+		return "", err
+	}
+	if selected == "" {
+		return physicalProxyInterface(ctx)
+	}
+	return requireEgressInterface(selected)
 }
 
 // Reading the host route can block inside the operating system and does not
@@ -105,7 +124,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 			bound:                    bound,
 			stoppedCoreDeadInterface: true,
 		}
-		observed.name, observed.err = physicalProxyInterface(ctx)
+		observed.name, observed.err = s.proxyEgressInterface(ctx)
 		if observed.err == nil && observed.bound == observed.name {
 			observed.bindingMatches = proxyBindingMatches(configPath, observed.name)
 		}
@@ -132,7 +151,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 			observed.stoppedCoreDeadInterface = running
 		}
 	}
-	observed.name, observed.err = physicalProxyInterface(ctx)
+	observed.name, observed.err = s.proxyEgressInterface(ctx)
 	if observed.err == nil && observed.bindingErr == nil && observed.bound == observed.name {
 		observed.bindingMatches = proxyBindingMatches(configPath, observed.name)
 	}
@@ -239,7 +258,7 @@ func (s *Server) checkProxyInterfaceBindingName(ctx context.Context) (string, er
 	if err != nil {
 		return "", err
 	}
-	current, err := physicalProxyInterface(ctx)
+	current, err := s.proxyEgressInterface(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -382,6 +401,24 @@ func (s *Server) verifyProxyInterfaceBeforeUse(ctx context.Context) (string, err
 	s.proxyInterfaceLost, s.proxyInterfaceError = false, ""
 	s.mu.Unlock()
 	return "", nil
+}
+
+// rebindAppliedEgress restarts the core on the saved egress NIC when a route
+// is already applied. A profile with no applied node keeps the preference
+// for the next start.
+func (s *Server) rebindAppliedEgress() error {
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		return err
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return err
+	}
+	if p.Selected == "" || p.Endpoint() != cfg.ProxyURL || p.Revision != cfg.ProxyRevision {
+		return nil
+	}
+	return s.rebindProxyInterface()
 }
 
 func (s *Server) rebindProxyInterface() (returned error) {

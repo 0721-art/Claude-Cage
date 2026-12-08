@@ -121,6 +121,10 @@ test("localizeBackendMessage translates ErrLocalProxyNode and dynamic backend er
     "恢复代理连接失败：程序提前结束（退出码 1），未返回可识别的原因。连接恢复后会自动重试，也可手动重新检测。",
     "Claude Code 正在安装或更新，请等待完成后重试",
     "未找到官方 Claude Code CLI，请先在环境中安装后重试",
+    "所选出口网卡（Ethernet）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+    "所选出口网卡（Wi-Fi 2）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+    "所选出口网卡（Ethernet）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+    "设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：所选出口网卡（Ethernet）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡",
   ];
 
   for (const { id } of languages) {

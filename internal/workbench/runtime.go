@@ -501,7 +501,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		if p.Selected == "" || p.Endpoint() != cfg.ProxyURL || p.Revision != cfg.ProxyRevision {
 			return errors.New("内置代理配置未应用，请重新选择节点")
 		}
-		name, e := physicalProxyInterface(s.operationContext())
+		name, e := s.proxyEgressInterface(s.operationContext())
 		if e != nil {
 			_ = s.closeProxyGate(e.Error())
 			return e
@@ -752,6 +752,20 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 	wasReady := vmAlive(s.profile, s.environmentDir())
 	s.mu.Unlock()
 	changed := old != v.Config || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone || oldPrefs.AutoLanguage != v.Preferences.AutoLanguage
+	oldEgress, oldNormErr := managedproxy.NormalizeEgressInterface(oldPrefs.EgressInterface)
+	if oldNormErr != nil {
+		oldEgress = oldPrefs.EgressInterface
+	}
+	newEgress := v.Preferences.EgressInterface
+	if newEgress != "" && newEgress != oldEgress {
+		canonical, egressErr := requireEgressInterface(newEgress)
+		if egressErr != nil {
+			return egressErr
+		}
+		newEgress = canonical
+		v.Preferences.EgressInterface = canonical
+	}
+	egressChanged := oldEgress != newEgress
 	var pendingStaticDraftErr error
 	if changed && validate && old.RequireManagedProxy(s.profile) == nil {
 		s.setMessage("正在验证新出口，现有环境保持运行…")
@@ -877,6 +891,7 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
 		}
 	}
+	restartedCore := false
 	if changed && wasReady {
 		s.setMessage("正在重新连接客机…")
 		if err = s.startEnvironment(false); err != nil {
@@ -886,12 +901,19 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 			}
 			return fmt.Errorf("设置已保存，环境尚未恢复就绪。请核对客机状态后重试启动：%w", err)
 		}
+		restartedCore = true
 	} else if changed && pendingStaticDraftErr == nil && v.Config.RequireManagedProxy(s.profile) == nil {
 		if p, loadErr := managedproxy.Load(s.profile); loadErr == nil && p.Selected != "" && p.Endpoint() == v.Config.ProxyURL && p.Revision == v.Config.ProxyRevision && proxyDNSOutdated(p, v.Config) && proxyCoreRunning(s.operationContext(), s.profile, p) {
 			s.setMessage("正在应用内置代理节点…")
 			if err = s.activateProxy(p, v.Config); err != nil {
 				return fmt.Errorf("设置已保存，但重启内置代理核心失败：%w", err)
 			}
+			restartedCore = true
+		}
+	}
+	if egressChanged && !restartedCore && pendingStaticDraftErr == nil {
+		if err = s.rebindAppliedEgress(); err != nil {
+			return fmt.Errorf("设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：%w", err)
 		}
 	}
 	if pendingStaticDraftErr != nil {

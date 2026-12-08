@@ -289,6 +289,15 @@ export const backendMessageKeys = [
   "未找到可用的物理 IPv4 网卡；Cage 外网保持关闭，请连接网络后重试",
   "未找到带 IPv4 默认路由的物理或云主机网卡；Cage 外网保持关闭，请连接网络后重试",
   "未找到可用的物理 IPv4 网卡。请连接以太网或 Wi-Fi；仅有虚拟网卡的 Windows 虚拟机和云主机暂不可用。Cage 外网保持关闭",
+  "所选出口网卡（{0}）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+  "所选出口网卡（{0}）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+  "所选出口网卡（{0}）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+  "所选出口网卡（{0}）不能作为出口，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡",
+  "出口网卡名称无效。请从列表中选择，或改回自动",
+  "无法读取出口网卡设置，外网保持关闭",
+  "出口网卡设置无效，外网保持关闭",
+  "无法读取主机网卡，外网保持关闭",
+  "设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：{0}",
   "内置代理未就绪；外网保持关闭",
   "正在识别物理网卡并重新绑定代理…",
   "这份配置已经更新或不在原位置，请点击“重新检测”后再导入",
@@ -438,6 +447,23 @@ export function localizeBackendMessage(message, localize = translate) {
   if (!trimmed) return message;
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
+
+  let egress;
+  if ((egress = trimmed.match(/^所选出口网卡（(.+)）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡$/))) {
+    return translateTemplate(localize, "所选出口网卡（{0}）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡", egress[1]) ?? trimmed;
+  }
+  if ((egress = trimmed.match(/^所选出口网卡（(.+)）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡$/))) {
+    return translateTemplate(localize, "所选出口网卡（{0}）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡", egress[1]) ?? trimmed;
+  }
+  if ((egress = trimmed.match(/^所选出口网卡（(.+)）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡$/))) {
+    return translateTemplate(localize, "所选出口网卡（{0}）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡", egress[1]) ?? trimmed;
+  }
+  if ((egress = trimmed.match(/^所选出口网卡（(.+)）不能作为出口，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡$/))) {
+    return translateTemplate(localize, "所选出口网卡（{0}）不能作为出口，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡", egress[1]) ?? trimmed;
+  }
+  if ((egress = trimmed.match(/^设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：([\s\S]+)$/))) {
+    return translateTemplate(localize, "设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：{0}", localizeBackendMessage(egress[1], localize)) ?? trimmed;
+  }
 
   for (const [pattern, key] of desktopProgressMessages) {
     const match = trimmed.match(pattern);

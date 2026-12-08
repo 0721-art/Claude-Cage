@@ -133,7 +133,7 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		return nil, errors.New("内置代理不支持当前系统")
 	}
-	iface, err := preflightPhysicalInterface(ctx)
+	iface, err := preflightBindInterface(ctx, profile)
 	if err != nil {
 		return nil, err
 	}

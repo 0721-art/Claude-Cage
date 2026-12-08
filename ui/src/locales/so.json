@@ -3711,5 +3711,17 @@
   "设备已改名": "Magaca qalabka waa la beddelay",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
   "新名称": "magac cusub",
-  "知道了": "Waan fahmay"
+  "知道了": "Waan fahmay",
+  "出口网卡": "Kaarka shabakadda ee bixitaanka",
+  "自动": "Otomaatig",
+  "代理核心经此网卡连接节点。默认自动按主机路由选择。手动指定的网卡不存在、未启用或没有 IPv4 时，外网保持关闭，不会改用其他网卡。": "Xudunta wakiilka waxay ku xirtaa noodhadhka kaarkan. Doorashada caadiga ah waxay raacdaa dariiqa kombuyuutarka. Haddii kaarka la doortay uusan jirin, dansan yahay ama aan lahayn IPv4, gelitaanka dibadda ayaa xiran oo Cage uma beddelo kaar kale.",
+  "所选出口网卡（{0}）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡": "Kaarka bixitaanka ee la doortay ({0}) ma jiro. Gelitaanka dibadda wuu xiran yahay. Ka dib dooro mid kale ama ku noqo Otomaatig; Cage uma beddelo kaar kale.",
+  "所选出口网卡（{0}）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡": "Kaarka bixitaanka ee la doortay ({0}) waa dansan yahay. Gelitaanka dibadda wuu xiran yahay. Daar, ama dooro kaar kale ama Otomaatig; Cage uma beddelo kaar kale.",
+  "所选出口网卡（{0}）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡": "Kaarka bixitaanka ee la doortay ({0}) ma laha cinwaan IPv4 la isticmaali karo. Gelitaanka dibadda wuu xiran yahay. Deji IPv4, ama dooro kaar kale ama Otomaatig; Cage uma beddelo kaar kale.",
+  "所选出口网卡（{0}）不能作为出口，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡": "Kaarka ({0}) looma isticmaali karo bixitaan ahaan. Gelitaanka dibadda wuu xiran yahay. Dib u dooro ama ku noqo Otomaatig; Cage uma beddelo kaar kale.",
+  "出口网卡名称无效。请从列表中选择，或改回自动": "Magaca kaarka bixitaanka waa khalad. Ka dooro liiska ama ku noqo Otomaatig.",
+  "无法读取出口网卡设置，外网保持关闭": "Lama akhriyin karin dejinta kaarka bixitaanka. Gelitaanka dibadda wuu xiran yahay.",
+  "出口网卡设置无效，外网保持关闭": "Dejinta kaarka bixitaanka waa khalad. Gelitaanka dibadda wuu xiran yahay.",
+  "无法读取主机网卡，外网保持关闭": "Lama akhriyin karin kaararka shabakadda ee kombuyuutarka. Gelitaanka dibadda wuu xiran yahay.",
+  "设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：{0}": "Dejinta waa la kaydiyay, laakiin xudunta wakiilka kuma xirmin kaarka bixitaanka ee la doortay. Gelitaanka dibadda wuu xiran yahay: {0}"
 }

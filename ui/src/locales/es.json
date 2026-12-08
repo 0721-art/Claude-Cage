@@ -3711,5 +3711,17 @@
   "设备已改名": "Dispositivo renombrado",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
   "新名称": "nuevo nombre",
-  "知道了": "Entendido"
+  "知道了": "Entendido",
+  "出口网卡": "Tarjeta de red de salida",
+  "自动": "Automático",
+  "代理核心经此网卡连接节点。默认自动按主机路由选择。手动指定的网卡不存在、未启用或没有 IPv4 时，外网保持关闭，不会改用其他网卡。": "El núcleo del proxy conecta los nodos a través de esta tarjeta. De forma predeterminada, Cage la elige según la ruta del equipo. Si la tarjeta indicada no existe, está desactivada o no tiene IPv4, el acceso externo permanece cerrado y Cage no usa otra tarjeta.",
+  "所选出口网卡（{0}）不存在，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡": "La tarjeta de salida seleccionada ({0}) no existe. El acceso externo permanece cerrado. Elija otra en los ajustes o vuelva a Automático; Cage no usará otra tarjeta.",
+  "所选出口网卡（{0}）未启用，外网保持关闭。请启用该网卡，或在设置中重新选择或改回自动；Cage 不会改用其他网卡": "La tarjeta de salida seleccionada ({0}) está desactivada. El acceso externo permanece cerrado. Actívela, o elija otra tarjeta o Automático; Cage no usará otra tarjeta.",
+  "所选出口网卡（{0}）没有可用的 IPv4 地址，外网保持关闭。请为该网卡配置 IPv4，或在设置中重新选择或改回自动；Cage 不会改用其他网卡": "La tarjeta de salida seleccionada ({0}) no tiene una dirección IPv4 utilizable. El acceso externo permanece cerrado. Configure una IPv4, o elija otra tarjeta o Automático; Cage no usará otra tarjeta.",
+  "所选出口网卡（{0}）不能作为出口，外网保持关闭。请在设置中重新选择或改回自动；Cage 不会改用其他网卡": "La tarjeta seleccionada ({0}) no puede usarse como salida. El acceso externo permanece cerrado. Elija otra tarjeta o Automático; Cage no usará otra tarjeta.",
+  "出口网卡名称无效。请从列表中选择，或改回自动": "El nombre de la tarjeta de salida no es válido. Elija una de la lista o vuelva a Automático.",
+  "无法读取出口网卡设置，外网保持关闭": "No se puede leer el ajuste de la tarjeta de salida. El acceso externo permanece cerrado.",
+  "出口网卡设置无效，外网保持关闭": "El ajuste de la tarjeta de salida no es válido. El acceso externo permanece cerrado.",
+  "无法读取主机网卡，外网保持关闭": "No se pueden leer las tarjetas de red del equipo. El acceso externo permanece cerrado.",
+  "设置已保存，但代理核心未能按所选出口网卡重新绑定，外网保持关闭：{0}": "Ajustes guardados, pero el núcleo del proxy no pudo enlazarse a la tarjeta de salida elegida. El acceso externo permanece cerrado: {0}"
 }
