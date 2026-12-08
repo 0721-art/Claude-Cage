@@ -538,7 +538,7 @@ Section "Cage" Main
   SetOutPath "$StageDir"
   ${If} ${Errors}
     RMDir "$StageDir"
-    StrCpy $HelperExit "cannot_enter_staging_directory/$StageError"
+    StrCpy $HelperExit "cannot_enter_staging_directory"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
   ${EndIf}

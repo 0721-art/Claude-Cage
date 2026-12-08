@@ -136,6 +136,12 @@ func TestStagingFailureRecordsWin32StepAndAsksHelper(t *testing.T) {
 	if !strings.Contains(directory, "gettempfilename:") || !strings.Contains(directory, "createdirectory:") {
 		t.Fatal("each failing Win32 step must be named in helperExit")
 	}
+	named := strings.Index(directory, "GetTempFileNameW")
+	release := strings.Index(directory, "DeleteFileW")
+	claim := strings.Index(directory, `CreateDirectoryW(w "$9"`)
+	if named < 0 || release < 0 || claim < 0 || !(named < release && release < claim) {
+		t.Fatal("GetTempFileNameW creates the file, so the name must be released before CreateDirectoryW can take it")
+	}
 	if !strings.Contains(directory, `-Operation create-staging`) {
 		t.Fatal("the fallback must use the signed installation helper")
 	}

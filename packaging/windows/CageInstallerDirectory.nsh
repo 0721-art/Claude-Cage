@@ -18,12 +18,21 @@
   ${If} $8 == 0
     StrCpy $StageError "gettempfilename:$7"
   ${Else}
-    System::Call 'kernel32::CreateDirectoryW(w "$9", p 0) i .r8 ?e'
+    ; GetTempFileNameW created a zero-length file under that name, so the name
+    ; has to be released before CreateDirectoryW can take it; otherwise that
+    ; call fails with ERROR_ALREADY_EXISTS (183) on a writable drive.
+    System::Call 'kernel32::DeleteFileW(w "$9") i .r8 ?e'
     Pop $7
     ${If} $8 == 0
-      StrCpy $StageError "createdirectory:$7"
+      StrCpy $StageError "deletefile:$7"
     ${Else}
-      StrCpy ${OUT} "$9"
+      System::Call 'kernel32::CreateDirectoryW(w "$9", p 0) i .r8 ?e'
+      Pop $7
+      ${If} $8 == 0
+        StrCpy $StageError "createdirectory:$7"
+      ${Else}
+        StrCpy ${OUT} "$9"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   Pop $9
@@ -52,7 +61,12 @@
     ${AndIf} $1 != ""
       StrCpy ${OUT} $1
     ${Else}
+      ; A helper that exits 0 without a path is not a success; keep that
+      ; apart from a helper that failed, so the code is not read backwards.
       StrCpy $StageError "$StageError/helper:$0"
+      ${If} $1 == ""
+        StrCpy $StageError "$StageError/no-output"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   Pop $2
