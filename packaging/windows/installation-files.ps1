@@ -613,7 +613,7 @@ if ($Operation -eq 'prepare') {
 } elseif ($Operation -eq 'create-staging') {
     # Endpoint protection can deny GetTempFileName and CreateDirectoryW to the
     # installer process even when the parent folder is writable for a signed
-    # helper (#1590). Creating the staging directory here keeps it in the same
+    # helper (docs/windows.md). Creating the staging directory keeps it in the same
     # parent, so the later transaction still moves files on one volume.
     $diagnosticStep = 'creating_staging_directory'
     $parent = $Target

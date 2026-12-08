@@ -96,8 +96,9 @@ func sectionBody(t *testing.T, text, name string) string {
 	return rest[:end]
 }
 
-// #1590: GetTempFileName and CreateDirectoryW can be denied to the installer
-// process on a drive that stays writable for the signed helper, which left
+// Endpoint protection can deny GetTempFileName and CreateDirectoryW to the
+// installer process on a drive that stays writable for the signed helper
+// (docs/windows.md), which left
 // {"phase":"creating_staging_directory","helperExit":"cannot_create_staging_directory"}
 // without saying which Win32 step failed. The staging step records that step
 // and asks the helper for a directory before it aborts.
