@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -247,6 +248,64 @@ type hostCLIProcess struct {
 	use     *hostCLIUse
 }
 
+// hostTerminalColorVars are the host terminal's color and identity variables.
+// The SSH client environment is sanitized to TERM=xterm-256color, so these
+// never reach the guest through SendEnv. The workbench terminal sets
+// COLORTERM on the remote command; cage claude does the same with the host's
+// values, plus TERM_PROGRAM when the host set it. Guest sshd AcceptEnv is
+// not required.
+var hostTerminalColorVars = []string{"COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"}
+
+func hostTerminalColorEnv() string {
+	var parts []string
+	for _, name := range hostTerminalColorVars {
+		value, ok := os.LookupEnv(name)
+		if !ok || !terminalEnvValue(value) {
+			continue
+		}
+		parts = append(parts, name+"="+shellescape.Quote(value))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "env " + strings.Join(parts, " ") + " "
+}
+
+func terminalEnvValue(value string) bool {
+	if value == "" || len(value) > 128 {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.' || r == '_' || r == '+' || r == ':' || r == '/' || r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func hostCLIRemoteScript(cwd string, argv []string, tty bool) string {
+	script := "exec " + shellescape.QuoteCommand(argv)
+	if cwd == "" {
+		script = `cd "$HOME" && ` + script
+	} else {
+		script = "cd -- " + shellescape.Quote(cwd) + " && " + script
+	}
+	// Only the actual program writes stdout; login-shell startup messages
+	// must never corrupt a JSON document or a stream of JSON events.
+	// COLORTERM rides in front of this bash the way the workbench terminal
+	// sets it: on the guest command, not in the SSH process environment.
+	script = "exec 3>&1 1>&2; exec " + hostTerminalColorEnv() + "/bin/bash -lc " + shellescape.Quote("exec 1>&3 3>&-; "+script)
+	if !tty {
+		// The SSH connection owns the command, even after Claude has received
+		// its stdin EOF. Losing the client or locking Cage ends the guest task.
+		script = "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, "/", "/bin/sh", "-c", script})
+	}
+	return script
+}
+
 func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIRequest) (*hostCLIProcess, error) {
 	// A second terminal can wait for the first to finish granting the same
 	// project. All following decisions are made against the latest grants.
@@ -380,20 +439,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 	if err != nil {
 		return nil, err
 	}
-	script := "exec " + shellescape.QuoteCommand(append(prefix, args...))
-	if cwd == "" {
-		script = "cd \"$HOME\" && " + script
-	} else {
-		script = "cd -- " + shellescape.Quote(cwd) + " && " + script
-	}
-	// Only the actual program writes stdout; login-shell startup messages
-	// must never corrupt a JSON document or a stream of JSON events.
-	script = "exec 3>&1 1>&2; exec /bin/bash -lc " + shellescape.Quote("exec 1>&3 3>&-; "+script)
-	if !in.TTY {
-		// The SSH connection owns the command, even after Claude has received
-		// its stdin EOF. Losing the client or locking Cage ends the guest task.
-		script = "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, "/", "/bin/sh", "-c", script})
-	}
+	script := hostCLIRemoteScript(cwd, append(prefix, args...), in.TTY)
 	if account.ID != "" {
 		script, err = s.routeAccountCommand(ctx, account.ID, script)
 		if err != nil {

@@ -574,3 +574,39 @@ func TestHostCLIAdditionalDirectoriesAreExplicitAndReferenceCounted(t *testing.T
 		t.Fatal("private profile was shareable")
 	}
 }
+
+func TestHostCLIRemoteScriptForwardsHostColorEnv(t *testing.T) {
+	clearTerminalColorEnv(t)
+	plain := hostCLIRemoteScript("/work", []string{"claude", "-p"}, true)
+	if strings.Contains(plain, " COLORTERM=") || strings.Contains(plain, "env COLORTERM") || !strings.Contains(plain, "exec /bin/bash -lc ") {
+		t.Fatalf("unset host terminal env was injected: %s", plain)
+	}
+
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	t.Setenv("TERM_PROGRAM_VERSION", "1.3.2-dev")
+	forwarded := hostCLIRemoteScript("/work", []string{"claude"}, true)
+	want := "exec env COLORTERM=truecolor TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=1.3.2-dev /bin/bash -lc "
+	if !strings.Contains(forwarded, want) {
+		t.Fatalf("host color env was not placed on the login shell: %s", forwarded)
+	}
+	piped := hostCLIRemoteScript("", []string{"claude", "-p"}, false)
+	if !strings.Contains(piped, want) {
+		t.Fatalf("non-interactive session dropped the host color env: %s", piped)
+	}
+
+	t.Setenv("COLORTERM", "truecolor\nTERM=xterm")
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	t.Setenv("TERM_PROGRAM_VERSION", "")
+	safe := hostCLIRemoteScript("/work", []string{"claude"}, true)
+	if strings.Contains(safe, "truecolor") || strings.Contains(safe, "COLORTERM") || !strings.Contains(safe, "env TERM_PROGRAM=ghostty /bin/bash -lc ") {
+		t.Fatalf("unsafe COLORTERM was forwarded: %s", safe)
+	}
+}
+
+func clearTerminalColorEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range hostTerminalColorVars {
+		t.Setenv(name, "")
+	}
+}

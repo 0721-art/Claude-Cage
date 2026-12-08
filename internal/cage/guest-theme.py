@@ -114,9 +114,13 @@ def update_json_dict(
 
 
 def synced_cli_theme(current, variant: str):
-    """The theme to store for variant, or None to leave the file alone."""
-    if current is None:
-        return variant
+    """The theme to store for variant, or None to leave the file alone.
+
+    An unset theme stays unset. Workbench appearance is not the terminal
+    `cage claude` runs in, so a missing theme is not filled with light or
+    dark. Only an existing light/dark family is retargeted. Custom values,
+    including "auto", stay as they are.
+    """
     if not isinstance(current, str):
         return None
     match = CLI_THEME_RE.fullmatch(current)
@@ -461,7 +465,9 @@ def update_claude_cli(home: Path, variant: str) -> None:
         keys["theme"] = target
         return True
 
-    update_json_dict(home / ".claude/settings.json", set_top_theme, create_if_missing=True)
+    # Do not invent a settings file. #937 only rewrites a theme that is
+    # already stored; a missing settings.json stays missing.
+    update_json_dict(home / ".claude/settings.json", set_top_theme, create_if_missing=False)
     update_json_dict(home / ".claude.json", set_top_theme, create_if_missing=False)
     update_json_dict(
         home / ".local/share/workbench/claude-shared/settings.json",
@@ -483,7 +489,7 @@ def update_claude_cli(home: Path, variant: str) -> None:
                 update_json_dict(
                     cfg_dir / "settings.json",
                     set_top_theme,
-                    create_if_missing=True,
+                    create_if_missing=False,
                 )
                 update_json_dict(
                     cfg_dir / ".claude.json",
@@ -510,7 +516,7 @@ def update_claude_cli(home: Path, variant: str) -> None:
                 update_json_dict(
                     code_dir / "settings.json",
                     set_top_theme,
-                    create_if_missing=True,
+                    create_if_missing=False,
                 )
                 update_json_dict(
                     code_dir / ".claude.json",
