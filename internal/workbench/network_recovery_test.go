@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -282,6 +283,98 @@ func failedMonitoringServer(t *testing.T) (*Server, *cage.EgressGate) {
 		t.Fatal("temporary failure did not revoke and schedule")
 	}
 	return s, gate
+}
+
+func writeResourcePressure(t *testing.T, s *Server, guestPressure, hostPressure bool) {
+	t.Helper()
+	now := time.Now()
+	available := uint64(6 << 30)
+	if guestPressure {
+		available = 200 << 20
+	}
+	status := cage.ResourceStatus{
+		Version: 1, UpdatedAt: now, ObservedAt: now,
+		Pressure: guestPressure, HostPressure: hostPressure,
+		Guest: &cage.ResourceSample{Total: 8 << 30, Available: available, SwapTotal: 1900 << 20, SwapFree: 20 << 20, Stall: 2, IOStall300: 50},
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-resources.json"), status); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNetworkRecoveryProceedsWhenGuestPressureClears(t *testing.T) {
+	s, gate := failedMonitoringServer(t)
+	writeResourcePressure(t, s, true, false)
+	s.recovery.Next = time.Now().Add(-time.Second)
+	s.op.Lock()
+	s.recoverNetwork()
+	if s.jobs.snapshot().Running || !strings.Contains(s.networkRecoveryMessageLocked(time.Now()), "客机内存") {
+		s.op.Unlock()
+		t.Fatalf("pressured guest admitted a recheck or hid the wait: job=%+v message=%s", s.jobs.snapshot(), s.networkRecoveryMessageLocked(time.Now()))
+	}
+	writeResourcePressure(t, s, false, false)
+	s.recoverNetwork()
+	job := s.jobs.snapshot()
+	if job.Running {
+		s.jobs.cancelRunning()
+	}
+	s.op.Unlock()
+	s.jobs.close()
+	if !job.Running || job.Kind != "network-recovery" || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("calm guest did not admit the recheck: %+v gate=%s", job, gate.Status().Mode)
+	}
+}
+
+func TestNetworkRecoveryAdvancesBackoffAfterGuestPressureClears(t *testing.T) {
+	s, gate := failedMonitoringServer(t)
+	writeResourcePressure(t, s, true, false)
+	expected := s.recovery
+	err := s.runNetworkRecovery(expected, func() error { return errors.New("browser settings could not be read") })
+	if err == nil || !s.recovery.pressureBackoff || !s.recovery.pressureGuest || !s.recovery.Next.After(time.Now().Add(20*time.Second)) {
+		t.Fatalf("failed check under guest pressure did not keep a backoff: %v %+v", err, s.recovery)
+	}
+	s.op.Lock()
+	s.recoverNetwork()
+	if s.jobs.snapshot().Running || !strings.Contains(s.networkRecoveryMessageLocked(time.Now()), "客机内存") {
+		s.op.Unlock()
+		t.Fatalf("backoff under pressure ran early or hid the wait: %+v %s", s.jobs.snapshot(), s.networkRecoveryMessageLocked(time.Now()))
+	}
+	writeResourcePressure(t, s, false, true)
+	s.recoverNetwork()
+	if s.jobs.snapshot().Running || !strings.Contains(s.networkRecoveryMessageLocked(time.Now()), "主机内存") {
+		s.op.Unlock()
+		t.Fatalf("host pressure was ignored: job=%+v message=%s", s.jobs.snapshot(), s.networkRecoveryMessageLocked(time.Now()))
+	}
+	writeResourcePressure(t, s, false, false)
+	s.recoverNetwork()
+	job := s.jobs.snapshot()
+	if job.Running {
+		s.jobs.cancelRunning()
+	}
+	s.op.Unlock()
+	s.jobs.close()
+	if !job.Running || job.Kind != "network-recovery" || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("cleared pressure did not advance the pending recheck: %+v", job)
+	}
+}
+
+func TestNetworkRecoveryKeepsBackoffWhenGuestIsCalm(t *testing.T) {
+	s, _ := failedMonitoringServer(t)
+	writeResourcePressure(t, s, false, false)
+	err := s.runNetworkRecovery(s.recovery, func() error { return errors.New("browser settings could not be read") })
+	if err == nil || s.recovery.pressureBackoff || !s.recovery.Next.After(time.Now().Add(20*time.Second)) {
+		t.Fatalf("calm failure changed backoff: %v %+v", err, s.recovery)
+	}
+	next := s.recovery.Next
+	s.op.Lock()
+	s.recoverNetwork()
+	running := s.jobs.snapshot().Running
+	kept := s.recovery.Next.Equal(next)
+	s.op.Unlock()
+	s.jobs.close()
+	if running || !kept {
+		t.Fatalf("calm backoff was skipped: running=%v next=%s", running, s.recovery.Next)
+	}
 }
 
 func TestNetworkRecoveryDoesNotReusePriorGrant(t *testing.T) {

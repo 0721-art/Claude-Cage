@@ -123,8 +123,17 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		var result struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`
+			Stage string `json:"stage"`
 		}
 		_ = json.Unmarshal(data, &result)
+		// Structured audit failures name a fixed stage and code. The guest
+		// text is not logged: it can contain a path, address, or token.
+		if path == "/audit" {
+			if failure, ok := browserAuditFailureFrom(response.StatusCode, result.Stage, result.Code); ok {
+				diagnostics.Log("warn", "browser", fmt.Sprintf("operation=/audit http=%d stage=%s code=%s", failure.Status, failure.Stage, failure.Code))
+				return nil, failure
+			}
+		}
 		// Older guests sent Node's ENOSPC message in a 400. Never forward
 		// the raw message: it can contain a private path.
 		if path == "/homepage" && ((response.StatusCode == http.StatusInsufficientStorage && result.Code == "disk_full") ||
@@ -179,6 +188,71 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 		return nil, serviceHTTPFailure(browserOperation(path), response.StatusCode)
 	}
 	return data, nil
+}
+
+var browserAuditStages = map[string]bool{
+	"create_target": true, "attach_target": true, "read_settings": true,
+	"create_context": true, "navigate": true, "read_network": true, "audit": true,
+}
+
+var browserAuditCodes = map[string]bool{
+	"cdp_timeout": true, "browser_unavailable": true, "execution_failed": true,
+}
+
+// browserAuditFailure is the redacted classification of a guest /audit error.
+// Stage and code are fixed tokens; the original exception text is discarded.
+type browserAuditFailure struct {
+	Stage  string
+	Code   string
+	Status int
+}
+
+func browserAuditFailureFrom(status int, stage, code string) (browserAuditFailure, bool) {
+	if !browserAuditStages[stage] || !browserAuditCodes[code] {
+		return browserAuditFailure{}, false
+	}
+	return browserAuditFailure{Stage: stage, Code: code, Status: status}, true
+}
+
+func (e browserAuditFailure) Error() string {
+	return browserOperation("/audit") + "失败：" + browserAuditMessage(e.Stage, e.Code)
+}
+
+func browserAuditMessage(stage, code string) string {
+	switch code {
+	case "cdp_timeout":
+		switch stage {
+		case "attach_target":
+			return "浏览器检查失败：等待 Chromium 调试会话超时"
+		case "create_target":
+			return "浏览器检查失败：创建后台检查页超时"
+		case "read_settings":
+			return "浏览器检查失败：读取时区或语言超时"
+		case "navigate":
+			return "浏览器检查失败：打开诊断页超时"
+		case "read_network":
+			return "浏览器检查失败：读取出口检测结果超时"
+		case "create_context":
+			return "浏览器检查失败：创建隔离检测环境超时"
+		default:
+			return "浏览器检查失败：等待浏览器响应超时"
+		}
+	case "browser_unavailable":
+		return "浏览器当前没有打开的窗口。请打开任意浏览器标签页或更新环境组件后再试。"
+	case "execution_failed":
+		switch stage {
+		case "read_settings":
+			return "浏览器配置诊断未完成。请重新检测，或重启环境后再试。"
+		case "navigate":
+			return "浏览器诊断页面无法连接。请重新检测，或重启环境后再试。"
+		case "read_network":
+			return "浏览器诊断未完成。请重新检测，或重启环境后再试。"
+		default:
+			return "浏览器检查失败：读取浏览器状态时内部执行异常"
+		}
+	default:
+		return "浏览器检查失败：尚未取得可识别的具体原因"
+	}
 }
 
 func (c *browserClient) events(ctx context.Context, token string) (io.ReadCloser, error) {

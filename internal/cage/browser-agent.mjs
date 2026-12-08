@@ -5,7 +5,7 @@ const runFile = promisify(execFile);
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants } from "node:fs";
 import { open } from "node:fs/promises";
 import http from "node:http";
-import { auditBrowser } from "./browser-audit.mjs";
+import { auditBrowser, auditHTTPError } from "./browser-audit.mjs";
 import { saveHomepage } from "./browser-homepage.mjs";
 import { BrowserVault } from "./browser-vault.mjs";
 import { LoginBrowser, formatCDPDiagnostic, isClaudeSignIn } from "./browser-login.mjs";
@@ -1147,6 +1147,12 @@ const server = http.createServer(async (req, res) => {
     });
     res.end(JSON.stringify(result));
   } catch (error) {
+    if (req.url === "/audit") {
+      const failure = auditHTTPError(error);
+      res.writeHead(failure.status);
+      res.end(JSON.stringify(failure.body));
+      return;
+    }
     if (req.url === "/homepage" && error.code === "ENOSPC") {
       res.writeHead(507);
       res.end(JSON.stringify({ code: "disk_full" }));

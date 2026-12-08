@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   networkState,
+  exitStatusLabel,
   reportForSharing,
   isGuestLocalURL,
   canonicalExitPolicy,
@@ -55,6 +56,34 @@ test("only a live gate lease displays networking as allowed", () => {
   assert.equal(networkState(status, now).mode, "unknown");
   status.vm_running = false;
   assert.equal(networkState(status, now).mode, "stopped");
+});
+
+test("the status bar names a browser-check or memory wait instead of an unconfirmed exit", () => {
+  const closed = { safety: { gate: { mode: "closed" } }, network_error: "出口采样失败" };
+  assert.equal(exitStatusLabel(closed), "");
+  assert.equal(exitStatusLabel({
+    ...closed,
+    network_error: "浏览器时区或语言的运行状态无法确认，请重新检测",
+  }), "浏览器检查未通过");
+  assert.equal(exitStatusLabel({
+    ...closed,
+    network_interruption: { recovery_status: "自动重检正在等待客机内存压力缓解，缓解后会继续检查" },
+    network_error: "浏览器时区或语言的运行状态无法确认；自动重检正在等待客机内存压力缓解，缓解后会继续检查",
+  }), "等待客机内存缓解");
+  assert.equal(exitStatusLabel({
+    ...closed,
+    network_interruption: { recovery_status: "自动重检正在等待主机内存压力缓解，缓解后会继续检查" },
+  }), "等待主机内存缓解");
+  assert.equal(exitStatusLabel({
+    ...closed,
+    network_interruption: { recovery_status: "自动重检正在等待客机和主机内存压力缓解，缓解后会继续检查" },
+  }), "等待客机和主机内存缓解");
+  assert.equal(exitStatusLabel({
+    vm_running: true,
+    safety: { gate: { mode: "open" } },
+    network_error: "",
+    location: { ip: "192.0.2.1" },
+  }), "");
 });
 
 test("shared reports omit identifiers and secret-derived configuration hashes", () => {

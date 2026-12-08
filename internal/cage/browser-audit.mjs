@@ -1,6 +1,33 @@
 import { randomUUID } from "node:crypto";
 import { collectDeviceObservation } from "./device-observation.mjs";
 
+// Fixed stages and codes only. Raw Chromium text can contain paths or tokens,
+// so the HTTP body never includes it.
+const auditStages = new Set(["create_target", "attach_target", "read_settings", "create_context", "navigate", "read_network", "audit"]);
+const auditCodes = new Set(["cdp_timeout", "browser_unavailable", "execution_failed"]);
+
+export function classifyAuditError(error, stage) {
+  if (error?.audit) return error;
+  const message = String(error?.message || "browser audit failed");
+  let code = "execution_failed";
+  if (/timed out|timeout/i.test(message)) code = "cdp_timeout";
+  else if (/no browser is open/i.test(message)) code = "browser_unavailable";
+  const failure = new Error(message);
+  failure.stage = stage;
+  failure.code = code;
+  failure.audit = true;
+  return failure;
+}
+
+// Invalid parameters stay HTTP 400. A missing browser window is 503. Every
+// other audit failure is 500 with an allowlisted stage and code.
+export function auditHTTPError(error) {
+  if (error?.message === "诊断时区无效") return { status: 400, body: { error: "诊断时区无效" } };
+  const stage = auditStages.has(error?.stage) ? error.stage : "audit";
+  const code = auditCodes.has(error?.code) ? error.code : "execution_failed";
+  return { status: code === "browser_unavailable" ? 503 : 500, body: { stage, code } };
+}
+
 async function openSettingsTarget(cdp, url) {
   try {
     return await cdp("Target.createTarget", {
@@ -26,17 +53,31 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
   exclusions.add(url);
   let targetId;
   try {
-    ({ targetId } = await openSettingsTarget(cdp, url));
-    const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
-    const response = await cdp("Runtime.evaluate", {
-      expression: `(async () => ({timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        expected_timezone: new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone,
-        language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
-        ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}}))()`,
-      awaitPromise: true, returnByValue: true,
-    }, sessionId);
+    try {
+      ({ targetId } = await openSettingsTarget(cdp, url));
+    } catch (error) {
+      throw classifyAuditError(error, "create_target");
+    }
+    let sessionId;
+    try {
+      ({ sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }));
+    } catch (error) {
+      throw classifyAuditError(error, "attach_target");
+    }
+    let response;
+    try {
+      response = await cdp("Runtime.evaluate", {
+        expression: `(async () => ({timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          expected_timezone: new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone,
+          language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
+          ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}}))()`,
+        awaitPromise: true, returnByValue: true,
+      }, sessionId);
+    } catch (error) {
+      throw classifyAuditError(error, "read_settings");
+    }
     if (response.exceptionDetails || !response.result?.value)
-      throw new Error("浏览器配置诊断未完成");
+      throw classifyAuditError(new Error("浏览器配置诊断未完成"), "read_settings");
     return response.result.value;
   } finally {
     if (targetId) {
@@ -60,30 +101,49 @@ export async function auditBrowser(
 ) {
   const settings = await readBrowserSettings(cdp, exclusions, expectedTimezone, device);
   if (!network) return settings;
-  const { browserContextId } = await cdp("Target.createBrowserContext", {
-    disposeOnDetach: true,
-  });
+  let browserContextId;
+  try {
+    ({ browserContextId } = await cdp("Target.createBrowserContext", {
+      disposeOnDetach: true,
+    }));
+  } catch (error) {
+    throw classifyAuditError(error, "create_context");
+  }
   exclusions.add(browserContextId);
   let targetId;
   try {
-    ({ targetId } = await cdp("Target.createTarget", {
-      url: "about:blank",
-      browserContextId,
-      background: true,
-      hidden: true,
-    }));
-    const { sessionId } = await cdp("Target.attachToTarget", {
-      targetId,
-      flatten: true,
-    });
+    try {
+      ({ targetId } = await cdp("Target.createTarget", {
+        url: "about:blank",
+        browserContextId,
+        background: true,
+        hidden: true,
+      }));
+    } catch (error) {
+      throw classifyAuditError(error, "create_target");
+    }
+    let sessionId;
+    try {
+      ({ sessionId } = await cdp("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      }));
+    } catch (error) {
+      throw classifyAuditError(error, "attach_target");
+    }
     if (network) {
-      const navigation = await cdp(
-        "Page.navigate",
-        { url: "http://198.18.0.254/" },
-        sessionId,
-        15000,
-      );
-      if (navigation.errorText) throw new Error("诊断页面无法连接");
+      let navigation;
+      try {
+        navigation = await cdp(
+          "Page.navigate",
+          { url: "http://198.18.0.254/" },
+          sessionId,
+          15000,
+        );
+      } catch (error) {
+        throw classifyAuditError(error, "navigate");
+      }
+      if (navigation.errorText) throw classifyAuditError(new Error("诊断页面无法连接"), "navigate");
       let loaded = false;
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline) {
@@ -107,7 +167,7 @@ export async function auditBrowser(
         }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      if (!loaded) throw new Error("诊断页面尚未就绪");
+      if (!loaded) throw classifyAuditError(new Error("诊断页面尚未就绪"), "read_network");
     }
     const expression = `(async () => {
       const result = {};
@@ -120,14 +180,19 @@ export async function auditBrowser(
       }
       return result;
     })()`;
-    const response = await cdp(
-      "Runtime.evaluate",
-      { expression, awaitPromise: true, returnByValue: true },
-      sessionId,
-      16000,
-    );
+    let response;
+    try {
+      response = await cdp(
+        "Runtime.evaluate",
+        { expression, awaitPromise: true, returnByValue: true },
+        sessionId,
+        16000,
+      );
+    } catch (error) {
+      throw classifyAuditError(error, "read_network");
+    }
     if (response.exceptionDetails || !response.result?.value)
-      throw new Error("浏览器诊断未完成");
+      throw classifyAuditError(new Error("浏览器诊断未完成"), "read_network");
     return { ...settings, ...response.result.value };
   } finally {
     try {

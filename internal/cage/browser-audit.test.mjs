@@ -1,7 +1,7 @@
 import vm from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auditBrowser } from "./browser-audit.mjs";
+import { auditBrowser, auditHTTPError, classifyAuditError } from "./browser-audit.mjs";
 
 function browser(failMethod, failStage = "network") {
   const contexts = new Set(), excluded = new Set(), pages = new Map(), calls = [];
@@ -178,6 +178,35 @@ test("settings audit cleans up exclusions if minimized window fallback fails", a
   await assert.rejects(auditBrowser(cdp, excluded, false, "UTC"), /window creation failed/);
   assert.equal(calls, 2);
   assert.equal(excluded.size, 0);
+});
+
+test("audit failures keep a fixed stage and code and drop raw exception text", async () => {
+  const excluded = new Set();
+  const cdp = async (method) => {
+    if (method === "Target.createTarget") return { targetId: "settings-page" };
+    if (method === "Target.attachToTarget") throw new Error("Browser command timed out: Target.attachToTarget /home/cage/secret-token");
+    if (method === "Target.closeTarget") return { success: true };
+    throw new Error("unexpected " + method);
+  };
+  await assert.rejects(auditBrowser(cdp, excluded, false, "UTC"), error => {
+    assert.equal(error.stage, "attach_target");
+    assert.equal(error.code, "cdp_timeout");
+    const http = auditHTTPError(error);
+    assert.equal(http.status, 500);
+    assert.deepEqual(http.body, { stage: "attach_target", code: "cdp_timeout" });
+    assert.equal(JSON.stringify(http.body).includes("secret-token"), false);
+    assert.equal(JSON.stringify(http.body).includes("/home"), false);
+    return true;
+  });
+  assert.equal(excluded.size, 0);
+
+  const closed = auditHTTPError(classifyAuditError(new Error("Failed to open new tab - no browser is open"), "create_target"));
+  assert.equal(closed.status, 503);
+  assert.deepEqual(closed.body, { stage: "create_target", code: "browser_unavailable" });
+  assert.deepEqual(auditHTTPError(new Error("诊断时区无效")), { status: 400, body: { error: "诊断时区无效" } });
+  const tampered = auditHTTPError(Object.assign(new Error("token=/home/cage/secret-token"), { stage: "../secret-token", code: "not-a-code" }));
+  assert.deepEqual(tampered.body, { stage: "audit", code: "execution_failed" });
+  assert.equal(JSON.stringify(tampered.body).includes("secret-token"), false);
 });
 
 test("settings audit does not open a new window on unrelated createTarget errors", async () => {

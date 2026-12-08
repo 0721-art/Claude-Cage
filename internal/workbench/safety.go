@@ -1496,6 +1496,8 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 			if probe, ok := errors.AsType[browserProbeError](e); ok {
 				issue += "。原因：" + probe.reason()
 			}
+			timing.detail = browserObservationFailureDetail(s.instanceDir(), e)
+			_ = diagnostics.New(s.profile).Record("warn", "safety-probe", "stage=browser_settings result=observation_failed "+timing.detail)
 			recoverable = true
 		} else if mismatch := browserSettingsMismatch(browser, cfg); mismatch != "" {
 			issue = "浏览器配置检查未通过：" + mismatch
