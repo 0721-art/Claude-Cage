@@ -122,10 +122,29 @@ func (s *Server) publishGate(state cage.GateStatus) {
 			s.proxyNetworkRetry = time.Time{}
 		}
 	}
+	s.clearStaleNetworkRecoveryLocked(state)
 	s.mu.Unlock()
 	if event != "" {
 		_ = diagnostics.New(s.profile).Record("info", "network-interruption", event)
 	}
+}
+
+// clearStaleNetworkRecoveryLocked drops a recovery queued for another run or
+// epoch. A manual recheck or node switch publishes that newer gate; leaving
+// the old recovery set makes a later sleep/wake treat it as already queued,
+// and the timer then drops the attempt because the epoch no longer matches.
+// The automatic recovery job publishes its own later epochs and still owns
+// that retry, so those publishes stay in place.
+func (s *Server) clearStaleNetworkRecoveryLocked(state cage.GateStatus) {
+	recovery := s.recovery
+	if recovery.RunID == "" || (recovery.RunID == state.RunID && recovery.Epoch == state.Epoch) {
+		return
+	}
+	job := s.jobs.snapshot()
+	if job.Running && job.Kind == "network-recovery" {
+		return
+	}
+	s.recovery = networkRecovery{}
 }
 
 // networkOpenLocked reports whether the last published gate grant still lets
@@ -1451,8 +1470,16 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		issue = "配置与运行环境不一致，请应用设置并重新检测"
 	}
 	if issue == "" {
-		if err = state.Report.Authorizes(state.RunID, state.Configuration, time.Now()); err != nil {
+		now := time.Now()
+		if err = state.Report.Authorizes(state.RunID, state.Configuration, now); err != nil {
 			issue = err.Error()
+			// The 24-hour report lifetime can elapse while this lease is still
+			// open. Close it, then schedule the same full recheck a lease
+			// expiry would. Other authorization failures stay manual.
+			created := state.Report.CreatedAt
+			if !created.IsZero() && !now.Before(created.Add(cage.SafetyReportLifetime)) {
+				recoverable = true
+			}
 		}
 	}
 	timing.stage("configuration_report")

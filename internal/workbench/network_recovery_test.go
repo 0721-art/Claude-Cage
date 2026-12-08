@@ -616,6 +616,115 @@ func TestCoreReadinessDuringExitRecoveryExpeditesOnlyOnce(t *testing.T) {
 	}
 }
 
+func TestExpiredSafetyReportSchedulesRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		createdAt time.Time
+		wantRetry bool
+	}{
+		{name: "lifetime elapsed", createdAt: time.Now().Add(-cage.SafetyReportLifetime - time.Second), wantRetry: true},
+		{name: "clock ahead", createdAt: time.Now().Add(2 * time.Minute), wantRetry: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, gate := grantedToolUpdateServer(t)
+			s.setJobForTest(Job{})
+			s.safety.VerifiedAt = time.Now().Add(-time.Minute)
+			if !gate.SetReportCreatedAtForTest(tc.createdAt) {
+				t.Fatal("open gate has no report to expire")
+			}
+			probed := false
+			s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
+				probed = true
+				return "192.0.2.1", nil
+			})
+			closed := gate.Status()
+			if probed || closed.Mode != cage.GateClosed || closed.Reason != "检测报告已过期，请重新检测" {
+				t.Fatalf("authorization failure probed=%t gate=%+v", probed, closed)
+			}
+			scheduled := s.recovery.RunID == closed.RunID && s.recovery.Epoch == closed.Epoch && s.recovery.Configuration == closed.Configuration
+			if scheduled != tc.wantRetry {
+				t.Fatalf("recovery scheduled=%t, want %t: %+v", scheduled, tc.wantRetry, s.recovery)
+			}
+		})
+	}
+}
+
+func TestManualGatePublishClearsStaleRecoverySoWakeCanSchedule(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind string
+		step func(t *testing.T, s *Server, gate *cage.EgressGate)
+	}{
+		{
+			name: "redetect",
+			kind: "safety",
+			step: func(t *testing.T, s *Server, gate *cage.EgressGate) {
+				if err := gate.BeginCheck(); err != nil {
+					t.Fatal(err)
+				}
+				s.publishGate(gate.Status())
+			},
+		},
+		{
+			name: "node switch",
+			kind: "proxy",
+			step: func(t *testing.T, s *Server, gate *cage.EgressGate) {
+				gate.Close("代理节点切换中，旧连接及检测授权已关闭")
+				s.publishGate(gate.Status())
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, gate := failedMonitoringServer(t)
+			queued := s.recovery
+			s.publishGate(gate.Status())
+			if s.recovery != queued {
+				t.Fatalf("republishing the queued closure cleared it: %+v", s.recovery)
+			}
+			s.setJobForTest(Job{Kind: tc.kind, Running: true})
+			tc.step(t, s, gate)
+			if gate.Status().Epoch == queued.Epoch || s.recovery.RunID != "" {
+				t.Fatalf("manual publish kept stale recovery: epoch=%d recovery=%+v", gate.Status().Epoch, s.recovery)
+			}
+			if gate.Status().Mode != cage.GateChecking {
+				if err := gate.BeginCheck(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			grantTestGate(t, gate)
+			s.publishGate(gate.Status())
+			if gate.Status().Mode != cage.GateOpen || s.recovery.RunID != "" {
+				t.Fatalf("reopened gate kept a recovery: mode=%s recovery=%+v", gate.Status().Mode, s.recovery)
+			}
+			s.setJobForTest(Job{})
+			gate.Close("检查或监测授权已到期")
+			s.safety.VerifiedAt = time.Now().Add(-time.Minute)
+			probed := false
+			s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
+				probed = true
+				return "", nil
+			})
+			woke := gate.Status()
+			if probed || woke.Mode != cage.GateClosed || woke.Reason != "检查或监测授权已到期" || s.recovery.RunID != woke.RunID || s.recovery.Epoch != woke.Epoch {
+				t.Fatalf("wake did not schedule recovery: probed=%t gate=%+v recovery=%+v", probed, woke, s.recovery)
+			}
+		})
+	}
+}
+
+func TestAutomaticRecoveryPublishKeepsItsOwnRetry(t *testing.T) {
+	s, gate := failedMonitoringServer(t)
+	prior := s.recovery
+	s.setJobForTest(Job{Kind: "network-recovery", Running: true})
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	s.publishGate(gate.Status())
+	if s.recovery != prior {
+		t.Fatalf("automatic recheck dropped its retry: got %+v want %+v", s.recovery, prior)
+	}
+}
+
 func TestSupersededRecheckCannotAdoptAnotherClosure(t *testing.T) {
 	s, g := failedMonitoringServer(t)
 	expected := s.recovery

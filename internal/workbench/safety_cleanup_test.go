@@ -81,6 +81,9 @@ func TestSafetyCheckCleanupKeepsFirstFailureAndRecovers(t *testing.T) {
 	t.Run("owned cleanup keeps recovery", func(t *testing.T) {
 		s, gate := failedMonitoringServer(t)
 		expected := s.recovery
+		// The recovery worker publishes the check it still owns. A manual
+		// publish of another epoch would drop the queued retry instead.
+		s.setJobForTest(Job{Kind: "network-recovery", Running: true})
 		err := s.runNetworkRecovery(expected, func() error {
 			client, err := s.gateClient()
 			if err != nil {

@@ -329,6 +329,22 @@ func (g *EgressGate) armReportLeaseLocked(report SafetyReport) {
 	g.armUntilLocked(now.Add(remaining))
 }
 
+// SetReportCreatedAtForTest rewrites the granted report's clock and leaves the
+// lease that was already armed untouched, so a monitor can observe an expired
+// report while the gate is still open.
+func (g *EgressGate) SetReportCreatedAtForTest(createdAt time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.state.Report == nil {
+		return false
+	}
+	g.state.Report.CreatedAt = createdAt
+	for i := range g.state.Report.Checks {
+		g.state.Report.Checks[i].CheckedAt = createdAt
+	}
+	return true
+}
+
 func (g *EgressGate) Allows(network string, dst netip.AddrPort) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
