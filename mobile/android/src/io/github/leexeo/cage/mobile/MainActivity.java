@@ -90,7 +90,9 @@ public final class MainActivity extends Activity {
     private MobileTheme palette;
     private SharedPreferences appearance;
     private static final int SCAN = 42;
-    private static final int PICK_WEB_MEDIA = 43;
+    // Must not collide with AppUpdate.ALLOW_INSTALL (43) or INSTALL (44):
+    // onActivityResult gives the update module first refusal on every code.
+    private static final int PICK_WEB_MEDIA = 45;
     private ValueCallback<Uri[]> webFileChooser;
 
     private void clearWebFileChooser() {

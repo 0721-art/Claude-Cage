@@ -258,38 +258,90 @@ type nodeHandler struct {
 	permit      context.Context
 	revoke      context.CancelFunc
 	checked     time.Time
+	retryAt     time.Time
+	verifying   bool
+	verifyDone  chan struct{}
 	monitoring  bool
 	active      int
 }
 
+// A failed probe closes the gate immediately but retries may resume quickly;
+// the old code stamped checked on failure and blocked retries for 30 seconds.
+const nodeFailureRetryDelay = 2 * time.Second
+
 func (n *nodeHandler) check(ctx context.Context, background bool) (context.Context, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	now := time.Now()
-	if background && n.active == 0 {
-		return nil, nil
-	}
-	if n.parent.Status().Configuration != n.fingerprint {
-		return nil, ErrGateClosed
-	}
-	if now.Sub(n.checked) > 30*time.Second {
-		verify, done := context.WithTimeout(ctx, 20*time.Second)
+	for {
+		n.mu.Lock()
+		if background && n.active == 0 {
+			n.mu.Unlock()
+			return nil, nil
+		}
+		if n.parent.Status().Configuration != n.fingerprint {
+			n.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		now := time.Now()
+		needVerify := now.Sub(n.checked) > 30*time.Second ||
+			(!n.retryAt.IsZero() && !now.Before(n.retryAt))
+		if !needVerify {
+			permit := n.permit
+			n.mu.Unlock()
+			if permit == nil || permit.Err() != nil {
+				return nil, ErrGateClosed
+			}
+			return permit, nil
+		}
+		// One probe at a time. Other requests wait on its completion rather
+		// than starting overlapping network work or queuing behind the mutex.
+		if n.verifying {
+			wait := n.verifyDone
+			n.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-n.life.Done():
+				return nil, ErrGateClosed
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		n.verifying = true
+		wait := make(chan struct{})
+		n.verifyDone = wait
+		n.mu.Unlock()
+
+		// Probe on the node's lifetime, not the first caller's request:
+		// closing a browser tab must not revoke every session on this node.
+		verify, cancel := context.WithTimeout(n.life, 20*time.Second)
 		err := n.verify(verify)
-		done()
+		cancel()
+
+		n.mu.Lock()
+		n.verifying = false
+		n.verifyDone = nil
+		close(wait)
 		if err != nil {
 			if n.revoke != nil {
 				n.revoke()
 			}
 			n.permit = nil
-		} else if n.permit == nil {
+			n.revoke = nil
+			// Record the attempt time so a burst of requests cannot each
+			// trigger another probe; retryAt shortens the old 30s lockout.
+			n.checked = time.Now()
+			n.retryAt = n.checked.Add(nodeFailureRetryDelay)
+			n.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		if n.permit == nil || n.permit.Err() != nil {
 			n.permit, n.revoke = context.WithCancel(n.life)
 		}
 		n.checked = time.Now()
+		n.retryAt = time.Time{}
+		permit := n.permit
+		n.mu.Unlock()
+		return permit, nil
 	}
-	if n.permit == nil || n.permit.Err() != nil {
-		return nil, ErrGateClosed
-	}
-	return n.permit, nil
 }
 func (n *nodeHandler) monitor() {
 	ticker := time.NewTicker(15 * time.Second)

@@ -69,6 +69,43 @@ func TestAccountRouteRequiresBothGateAndNodeEvidence(t *testing.T) {
 	}
 }
 
+func TestNodeProbeDoesNotInheritRequestCancellation(t *testing.T) {
+	g := fixtureGate(t)
+	fixtureGrant(t, g)
+	observed := make(chan context.Context, 1)
+	release := make(chan struct{})
+	h := nodeHandler{parent: g, life: t.Context(), fingerprint: g.Status().Configuration,
+		verify: func(ctx context.Context) error {
+			observed <- ctx
+			<-release
+			return ctx.Err()
+		}}
+	first, cancel := context.WithCancel(context.Background())
+	type result struct {
+		permit context.Context
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		permit, err := h.check(first, false)
+		done <- result{permit, err}
+	}()
+	probe := <-observed
+	cancel()
+	if probe.Err() != nil {
+		t.Fatal("node probe inherited the first request's cancellation")
+	}
+	close(release)
+	got := <-done
+	if got.err != nil || got.permit == nil || got.permit.Err() != nil {
+		t.Fatal("cancelled request revoked the account-wide permit", got.err)
+	}
+	second, err := h.check(context.Background(), false)
+	if err != nil || second.Err() != nil {
+		t.Fatal("account permit unusable after first request was cancelled", err)
+	}
+}
+
 func TestLocationLookupOptionsFollowWorkbenchPreference(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")

@@ -40,6 +40,7 @@ export function ClaudeDesktop({
   const [submitting, setSubmitting] = useState(false);
   const [jobID, setJobID] = useState("");
   const opened = useRef(false);
+  const seenJob = useRef(false);
   const statusRequest = useRef(null);
   const statusRevision = useRef(0);
   const lastRunning = useRef(null);
@@ -113,15 +114,27 @@ export function ClaudeDesktop({
     };
   }, [screenVisible, status.vm_running, pollBlocked, status.job?.running]);
   useEffect(() => {
-    if (!jobID || status.job?.id !== jobID || status.job.running) return;
-    setJobID("");
-    if (status.job.error) {
-      setError(status.job.error);
+    if (!jobID) return;
+    if (status.job?.id === jobID) {
+      seenJob.current = true;
+      if (status.job.running) return;
+      setJobID("");
+      if (status.job.error) {
+        setError(status.job.error);
+        return;
+      }
+      if (status.job.kind === "claude-desktop-install") run("start");
+      else refresh();
       return;
     }
-    if (status.job.kind === "claude-desktop-install") run("start");
-    else refresh();
-  }, [status.job]);
+    // Another job replaced ours before we ever saw a running state. Without
+    // this, busy stays true forever and the buttons remain disabled.
+    if (seenJob.current && status.job?.id) {
+      seenJob.current = false;
+      setJobID("");
+      void refresh();
+    }
+  }, [status.job, jobID]);
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
       {!nativeAvailable() && <BrowserUploads requests={defaultUploads} onStatus={onStatus} />}

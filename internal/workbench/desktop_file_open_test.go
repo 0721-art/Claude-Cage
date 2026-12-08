@@ -41,6 +41,29 @@ func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 	}
 }
 
+func TestProjectFileOpenNeverExecutesRegularFile(t *testing.T) {
+	project := t.TempDir()
+	script := filepath.Join(project, "run-me.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch /tmp/cage-open-pwned\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	subdir := filepath.Join(project, "subdir")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// A guest requesting action=open must be downgraded to reveal for any
+	// regular file in a shared project, because the guest can write scripts
+	// there and the desktop UI executes opens without user confirmation.
+	target, action, err := safeOpenTarget(script)
+	if err != nil || target != script || action != "reveal" {
+		t.Fatalf("project script must be revealed, not opened: target=%q action=%q err=%v", target, action, err)
+	}
+	if target, action, err = safeOpenTarget(subdir); err != nil || target != subdir || action != "open" {
+		t.Fatalf("project directory should still open: target=%q action=%q err=%v", target, action, err)
+	}
+}
+
 func TestDesktopFileOpenCommandsPreservePaths(t *testing.T) {
 	path := "/tmp/项目/Word #+%; $(touch unsafe).docx"
 	for _, tc := range []struct {
@@ -160,7 +183,7 @@ func TestDesktopFileOpenResolvesDownloadsAndForcesReveal(t *testing.T) {
 	if err != nil || !matched || resolved != wantStaged {
 		t.Fatalf("download dir file resolution failed: resolved=%q matched=%v err=%v", resolved, matched, err)
 	}
-	target, action, err := safeDownloadOpenTarget(resolved)
+	target, action, err := safeOpenTarget(resolved)
 	if err != nil || target != wantStaged || action != "reveal" {
 		t.Fatalf("download file must force reveal: target=%q action=%q err=%v", target, action, err)
 	}
@@ -170,7 +193,7 @@ func TestDesktopFileOpenResolvesDownloadsAndForcesReveal(t *testing.T) {
 	if err != nil || !matched || resolved != wantDownloadsDir {
 		t.Fatalf("downloads dir resolution failed: resolved=%q matched=%v err=%v", resolved, matched, err)
 	}
-	target, action, err = safeDownloadOpenTarget(resolved)
+	target, action, err = safeOpenTarget(resolved)
 	if err != nil || target != wantDownloadsDir || action != "open" {
 		t.Fatalf("downloads dir must open folder: target=%q action=%q err=%v", target, action, err)
 	}

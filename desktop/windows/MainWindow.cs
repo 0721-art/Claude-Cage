@@ -22,6 +22,22 @@ internal sealed record SavedAppearance(
 internal sealed class MainWindow : Form
 {
     private WebView2 web = new() { Dock = DockStyle.Fill, Visible = false };
+
+    private void PostWebMessage(string id, object payload)
+    {
+        // Reloading the UI recreates WebView2 while native bridge requests may
+        // still be awaiting. In that window IsDisposed is false but
+        // CoreWebView2 is null, so both checks are required before posting.
+        if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
+        web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result = payload }));
+    }
+
+    private void PostWebError(string id, string message)
+    {
+        if (id.Length == 0 || IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
+        web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = message }));
+    }
+
     private readonly NativeInput nativeInput;
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(720, 0), Text = InterfaceLanguage.Text("正在启动 Cage 工作台…"), Margin = new Padding(12) };
     private readonly FlowLayoutPanel status = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(48), WrapContents = false };
@@ -593,7 +609,7 @@ internal sealed class MainWindow : Form
             if (!Guid.TryParse(id, out _)) return;
             if (completingSmoke)
             {
-                if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = "自检正在结束，未执行新的原生操作" }));
+                PostWebError(id, "自检正在结束，未执行新的原生操作");
                 return;
             }
             nativeRequests++; counted = true;
@@ -848,12 +864,12 @@ internal sealed class MainWindow : Form
                 case "quitNow": result = true; allowQuit = true; BeginInvoke(Close); break;
                 default: throw new InvalidDataException("未知原生操作");
             }
-            if (!web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result }));
+            PostWebMessage(id, result);
         }
         catch (Exception error)
         {
             _ = Backend.Report(error.ToString());
-            if (id.Length != 0 && !IsDisposed && !web.IsDisposed) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = error.Message }));
+            PostWebError(id, error.Message);
         }
         finally { if (counted) nativeRequests--; }
     }

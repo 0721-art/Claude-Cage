@@ -120,6 +120,10 @@ func (s *Server) publishGate(state cage.GateStatus) {
 			s.exitProbeError = ""
 			s.proxyNetworkLost = false
 			s.proxyNetworkRetry = time.Time{}
+			// A fresh grant supersedes any recovery promise queued for the
+			// previous closure. Leaving it behind makes a later sleep/wake
+			// lease expiry think a recovery is already scheduled and skip it.
+			s.recovery = networkRecovery{}
 		}
 	}
 	s.mu.Unlock()
@@ -1436,7 +1440,8 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		recheckClosed := state.Reason == "检查或监测授权已到期"
 		if state.Mode == cage.GateClosed && recheckClosed && state.Report != nil {
 			s.mu.Lock()
-			pending := s.recovery.RunID != ""
+			pending := s.recovery.RunID == state.RunID && s.recovery.Epoch == state.Epoch &&
+				s.recovery.Configuration == state.Configuration && !s.networkPaused
 			s.mu.Unlock()
 			if !pending {
 				s.scheduleNetworkRecovery(state)
@@ -1453,6 +1458,10 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		if err = state.Report.Authorizes(state.RunID, state.Configuration, time.Now()); err != nil {
 			issue = err.Error()
+			// A report that merely aged out is a monitoring boundary, not a
+			// configuration or evidence failure. Let the monitor schedule a
+			// full recheck instead of leaving the gate closed forever.
+			recoverable = errors.Is(err, cage.ErrReportExpired)
 		}
 	}
 	timing.stage("configuration_report")

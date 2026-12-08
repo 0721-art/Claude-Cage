@@ -112,17 +112,17 @@ printf 'fstype=%s\nrootdev=%s\nparent=%s\npartnum=%s\npart_start=%s\npart_size=%
 `
 
 type DiskShrinkInspection struct {
-	FSType       string
-	RootDev      string
-	ParentDisk   string
-	PartNum      int
-	PartStart    int64
-	PartSectors  int64
-	DiskSectors  int64
-	OtherMaxEnd  int64
-	UsedBytes    int64
-	FSBlockSize  int64
-	FSMinBlocks  int64
+	FSType      string
+	RootDev     string
+	ParentDisk  string
+	PartNum     int
+	PartStart   int64
+	PartSectors int64
+	DiskSectors int64
+	OtherMaxEnd int64
+	UsedBytes   int64
+	FSBlockSize int64
+	FSMinBlocks int64
 }
 
 type DiskShrinkPlan struct {
@@ -467,20 +467,25 @@ func ShrinkColdDiskImage(ctx context.Context, instanceDir string, targetDiskGiB 
 
 	switch info.Format {
 	case "raw":
+		// Clone the untouched image first. VerifyAndRelocateGPT rewrites the
+		// primary and backup GPT in place; if the backup failed afterwards,
+		// rollback would restore a table already pinned to the smaller size.
+		if err := cloneDiskBackup(ctx, info.Path, diskBackup); err != nil {
+			return fmt.Errorf("创建磁盘安全备份失败：%w", err)
+		}
 		f, err := os.OpenFile(info.Path, os.O_RDWR, 0)
 		if err != nil {
+			_ = os.Remove(diskBackup)
 			return err
 		}
 		gptErr := VerifyAndRelocateGPT(f, targetBytes)
 		closeErr := f.Close()
-		if gptErr != nil {
-			return fmt.Errorf("校验磁盘分区表失败，已保留原磁盘未作改动：%w", gptErr)
-		}
-		if closeErr != nil {
+		if gptErr != nil || closeErr != nil {
+			_ = os.Remove(diskBackup)
+			if gptErr != nil {
+				return fmt.Errorf("校验磁盘分区表失败，已保留原磁盘未作改动：%w", gptErr)
+			}
 			return closeErr
-		}
-		if err := cloneDiskBackup(ctx, info.Path, diskBackup); err != nil {
-			return fmt.Errorf("创建磁盘安全备份失败：%w", err)
 		}
 		if err := os.WriteFile(yamlBackup, limaYAMLBytes, 0600); err != nil {
 			_ = os.Remove(diskBackup)

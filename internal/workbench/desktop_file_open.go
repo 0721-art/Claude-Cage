@@ -107,7 +107,7 @@ func resolveDownloadDirFilePath(guest, envDir string) (string, bool, error) {
 	return "", false, nil
 }
 
-func safeDownloadOpenTarget(target string) (string, string, error) {
+func safeOpenTarget(target string) (string, string, error) {
 	info, err := os.Stat(target)
 	if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
 		return "", "", errors.New("文件已移动、删除或无法访问")
@@ -115,8 +115,9 @@ func safeDownloadOpenTarget(target string) (string, string, error) {
 	if info.IsDir() {
 		return target, "open", nil
 	}
-	// Never let a guest-initiated open execute a downloaded file on the host;
-	// reveal it in the host file manager instead.
+	// Never let a guest-initiated open execute a regular file on the host.
+	// Reveal it in the host file manager instead; the user can then open it
+	// deliberately. This applies to downloads and shared project files alike.
 	return target, "reveal", nil
 }
 
@@ -147,7 +148,7 @@ func (s *Server) resolveDesktopDownloadOpen(downloadID, guest string, directory 
 	if !matched {
 		return "", "", errors.New("文件已移动、删除或无法访问")
 	}
-	return safeDownloadOpenTarget(target)
+	return safeOpenTarget(target)
 }
 
 func (s *Server) desktopFileOpenAction(w http.ResponseWriter, r *http.Request) {
@@ -194,13 +195,20 @@ func (s *Server) desktopFileOpenAction(w http.ResponseWriter, r *http.Request) {
 	} else if resolved, matched, resolveErr := resolveDownloadDirFilePath(guest, s.environmentDir()); matched {
 		target, err = resolved, resolveErr
 		if err == nil {
-			target, action, err = safeDownloadOpenTarget(target)
+			target, action, err = safeOpenTarget(target)
 		}
 	} else {
 		var projects []string
 		projects, err = s.projectPaths()
 		if err == nil {
 			target, err = resolveProjectFilePath(guest, projects)
+		}
+		if err == nil {
+			// The guest may request action=open, but a project directory is
+			// guest-writable: any regular file in it could be a script placed
+			// there by the agent. Only directories may be opened; regular
+			// files are revealed for the host user to open deliberately.
+			target, action, err = safeOpenTarget(target)
 		}
 	}
 	if err != nil {
